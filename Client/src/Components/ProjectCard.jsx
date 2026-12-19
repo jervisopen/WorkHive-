@@ -9,7 +9,7 @@
 import React, { createContext, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { AnimatePresence, m } from "framer-motion";
 import { Link } from "react-router-dom";
-import { FiCheck, FiClock, FiLock, FiPackage, FiRotateCcw, FiArchive } from "react-icons/fi";
+import { FiCheck, FiClock, FiLock, FiPackage, FiRotateCcw, FiArchive, FiExternalLink } from "react-icons/fi";
 import { rupees } from "../Helpers/api";
 import ActionButton from "./ActionButton";
 import PixelArt from "./PixelArt";
@@ -206,58 +206,178 @@ function NoteForm({ id, open: openLabel, label, hint, send, sendBusy, emptyError
 }
 
 // The freelancer's delivery: a note and a button. Shows the client's latest change request above it.
+// The same checks the server makes, so a mistake shows before anything is sent.
+const MAX_LINKS = 5;
+const checkLink = (text, n) => {
+  const t = text.trim();
+  if (!t) return null;
+  if (t.length > 500) return `Link ${n} is too long. Use a shorter share link.`;
+  let u;
+  try {
+    u = new URL(/^[a-z][a-z0-9+.-]*:/i.test(t) ? t : `https://${t}`);
+  } catch (e) {
+    return `Link ${n} isn't a web address. Paste the full link, like https://drive.google.com/…`;
+  }
+  if (!/^https?:$/.test(u.protocol)) return `Link ${n} must be a web link starting with https://.`;
+  if (u.username || u.password) return `Link ${n} has a login in it. Share a link that doesn't include a password.`;
+  if (!u.hostname.includes(".") || /\s/.test(t)) return `Link ${n} isn't a web address. Paste the full link, like https://drive.google.com/…`;
+  return null;
+};
+
 function SubmitWork({ c, act, busy, onDone, legacy }) {
   const pending = useContext(Pending);
   const [note, setNote] = useState("");
+  const [links, setLinks] = useState([{ url: "", label: "" }]);
   const [error, setError] = useState("");
-  const fieldRef = useRef(null);
+  const [badLink, setBadLink] = useState(-1);
+  const noteRef = useRef(null);
+  const linkRefs = useRef([]);
   const id = `sub-${c._id}`;
   const client = nameOf(c.client);
+  const setLink = (i, key, value) => {
+    setLinks((ls) => ls.map((l, j) => (j === i ? { ...l, [key]: value } : l)));
+    if (error) {
+      setError("");
+      setBadLink(-1);
+    }
+  };
+  const addLink = () => {
+    setLinks((ls) => [...ls, { url: "", label: "" }]);
+    requestAnimationFrame(() => linkRefs.current[links.length] && linkRefs.current[links.length].focus());
+  };
+  const removeLink = (i) => {
+    setLinks((ls) => ls.filter((_, j) => j !== i));
+    setBadLink(-1);
+    setError("");
+  };
+  const showError = (text, i) => {
+    setError(text);
+    setBadLink(i);
+    const el = i >= 0 ? linkRefs.current[i] : noteRef.current;
+    if (el) el.focus();
+  };
   const submit = async (e) => {
     e.preventDefault();
     const text = note.trim();
-    if (!text) {
-      setError(`Add a short note so ${client} knows where to find the work and what you delivered.`);
-      if (fieldRef.current) fieldRef.current.focus();
-      return;
+    for (let i = 0; i < links.length; i++) {
+      const why = checkLink(links[i].url, i + 1);
+      if (why) return showError(why, i);
     }
+    const filled = links.filter((l) => l.url.trim()).map((l) => ({ url: l.url.trim(), ...(l.label.trim() ? { label: l.label.trim() } : {}) }));
+    if (!filled.length && !text) return showError(`Add a link to the work, or a note telling ${client} where to find it.`, 0);
     setError("");
-    const r = await act.post(c, "submit", { note: text });
+    setBadLink(-1);
+    const r = await act.post(c, "submit", { note: text, links: filled });
     if (r && r.ok) onDone();
+    else if (r && r.data && r.data.field === "links") showError(r.data.error || "Check the links.", typeof r.data.index === "number" ? r.data.index : 0);
   };
   return (
-    <form className="note-form" onSubmit={submit} noValidate>
-      <div className="fl-field" data-invalid={!!error || undefined}>
+    <form className="note-form submit-work" onSubmit={submit} noValidate>
+      <fieldset className="links-set" aria-describedby={`${id}-links-hint`}>
+        <legend>Links to the work</legend>
+        <p className="hint" id={`${id}-links-hint`}>
+          A Google Drive or Dropbox folder, a GitHub repo, a Figma file or a live site. Set sharing so {client} can open it.
+        </p>
+        {links.map((l, i) => (
+          <div className="link-row" key={i} data-invalid={badLink === i || undefined}>
+            <div className="fl-field">
+              <label htmlFor={`${id}-url-${i}`}>Link {links.length > 1 ? i + 1 : ""}</label>
+              <input
+                id={`${id}-url-${i}`}
+                ref={(el) => (linkRefs.current[i] = el)}
+                type="url"
+                inputMode="url"
+                autoComplete="off"
+                spellCheck={false}
+                maxLength={500}
+                placeholder="https://"
+                value={l.url}
+                onChange={(e) => setLink(i, "url", e.target.value)}
+                aria-invalid={badLink === i}
+                aria-describedby={badLink === i ? `${id}-err` : undefined}
+              />
+            </div>
+            <div className="fl-field">
+              <label htmlFor={`${id}-label-${i}`}>Name (optional)</label>
+              <input id={`${id}-label-${i}`} type="text" maxLength={60} placeholder="Final files" value={l.label} onChange={(e) => setLink(i, "label", e.target.value)} />
+            </div>
+            {links.length > 1 && (
+              <button type="button" className="fl-btn fl-btn--line link-remove" onClick={() => removeLink(i)} aria-label={`Remove link ${i + 1}`}>
+                Remove
+              </button>
+            )}
+          </div>
+        ))}
+        {error && badLink >= 0 && (
+          <p className="fl-error" id={`${id}-err`} role="alert">
+            {error}
+          </p>
+        )}
+        {links.length < MAX_LINKS && (
+          <button type="button" className="fl-btn fl-btn--line link-add" onClick={addLink}>
+            + Add another link
+          </button>
+        )}
+      </fieldset>
+      <div className="fl-field" data-invalid={(!!error && badLink < 0) || undefined}>
         <label htmlFor={id}>Note for {client}</label>
         <textarea
           id={id}
-          ref={fieldRef}
+          ref={noteRef}
           rows={3}
           maxLength={2000}
           value={note}
           onChange={(e) => {
             setNote(e.target.value);
-            if (error) setError("");
+            if (error) {
+              setError("");
+              setBadLink(-1);
+            }
           }}
-          placeholder="Where to find the work (a link, or a file you sent in messages) and what you delivered."
-          aria-invalid={!!error}
-          aria-describedby={`${id}-hint${error ? ` ${id}-err` : ""}`}
+          placeholder="What you delivered, and anything they should check first."
+          aria-describedby={`${id}-hint`}
         />
         <span className="hint" id={`${id}-hint`}>
-          {legacy ? `${client} reads this, then releases the payment.` : `${client} reads this, then marks the project complete or asks for changes.`}
+          {legacy ? `${client} opens the links, then releases the payment.` : `${client} opens the links, then marks the project complete or asks for changes.`}
         </span>
-        {error && (
-          <span className="fl-error" id={`${id}-err`} role="alert">
-            {error}
-          </span>
-        )}
       </div>
+      {error && badLink < 0 && (
+        <p className="fl-error" id={`${id}-err`} role="alert">
+          {error}
+        </p>
+      )}
       <div className="row">
         <ActionButton type="submit" disabled={busy} busy={pending === `${c._id}:submit`} busyLabel="Submitting your work">
           <FiPackage aria-hidden /> Submit the work
         </ActionButton>
       </div>
     </form>
+  );
+}
+
+// The delivery's links as buttons. The site name shows next to each, so the client can see where a
+// link goes before opening it.
+const hostOf = (url) => {
+  try {
+    return new URL(url).hostname.replace(/^www\./, "");
+  } catch (e) {
+    return "";
+  }
+};
+export function DeliveryLinks({ links }) {
+  if (!links || !links.length) return null;
+  return (
+    <ul className="delivery-links" aria-label="Links to the work">
+      {links.map((l, i) => (
+        <li key={i}>
+          <a href={l.url} target="_blank" rel="noopener noreferrer nofollow ugc">
+            <FiExternalLink aria-hidden /> <span className="dl-name">{l.label || hostOf(l.url)}</span>
+            {l.label && <span className="dl-host">{hostOf(l.url)}</span>}
+            <span className="sr-only"> (opens in a new tab)</span>
+          </a>
+        </li>
+      ))}
+    </ul>
   );
 }
 
@@ -397,6 +517,7 @@ export default function ProjectCard({ c, side, config, act, busy, proposal }) {
   // the server keeps the open change request as `changesRequest`; older replies only have the event
   const changes = c.changesRequest && c.changesRequest.note ? c.changesRequest : ch && (!sub || ch.i > sub.i) ? ch : null;
   const deliveryNote = (c.delivery && c.delivery.note) || c.submission || (sub && sub.note !== "Work submitted" ? sub.note : "");
+  const deliveryLinks = (c.submissionLinks && c.submissionLinks.length ? c.submissionLinks : sub && sub.links) || [];
   const deliveredAt = c.deliveredAt || (c.delivery && c.delivery.at) || (sub && sub.at);
   const done = lastOf(c, legacy ? "released" : "completed");
   const completedAt = c.completedAt || (done && done.at) || (c.status === "completed" || c.status === "released" ? c.updatedAt : null);
@@ -497,18 +618,22 @@ export default function ProjectCard({ c, side, config, act, busy, proposal }) {
                 <p className="say">
                   <FiClock aria-hidden /> Waiting for {otherName} to review. You sent the work on <On d={deliveredAt} />.
                 </p>
-                {deliveryNote && (
+                {(deliveryNote || deliveryLinks.length > 0) && (
                   <div className="callout plain">
-                    <p className="c-head">Your note</p>
-                    <p className="quote">“{deliveryNote}”</p>
+                    <p className="c-head">What you sent</p>
+                    {deliveryNote && <p className="quote">“{deliveryNote}”</p>}
+                    <DeliveryLinks links={deliveryLinks} />
                   </div>
                 )}
               </>
             )}
             {c.status === "completed" && (
-              <p className="say done">
-                <FiCheck aria-hidden /> Completed on <On d={completedAt} />.
-              </p>
+              <>
+                <p className="say done">
+                  <FiCheck aria-hidden /> Completed on <On d={completedAt} />.
+                </p>
+                <DeliveryLinks links={deliveryLinks} />
+              </>
             )}
             {c.status === "cancelled" && (
               <p className="say">
@@ -546,15 +671,23 @@ export default function ProjectCard({ c, side, config, act, busy, proposal }) {
                   <p className="c-head">
                     <FiPackage aria-hidden /> {otherName} delivered the work on <On d={deliveredAt} />
                   </p>
-                  {deliveryNote ? <p className="quote">“{deliveryNote}”</p> : <p className="quote">They didn't add a note. Ask them in messages where to find it.</p>}
+                  {deliveryNote && <p className="quote">“{deliveryNote}”</p>}
+                  <DeliveryLinks links={deliveryLinks} />
+                  {!deliveryNote && !deliveryLinks.length && <p className="quote">They didn't add a link or a note. Ask them in messages where to find it.</p>}
                 </div>
-                <p className="say">Check the work. If it's what you agreed, mark the project complete. If not, ask for changes.</p>
+                <p className="say">
+                  {deliveryLinks.length ? "Open the links and check the work." : "Check the work."} If it's what you agreed, mark the project complete. If not, ask for changes.
+                  {deliveryLinks.length > 0 && " If a link won't open, ask them in messages to change its sharing."}
+                </p>
               </>
             )}
             {c.status === "completed" && (
-              <p className="say done">
-                <FiCheck aria-hidden /> Completed on <On d={completedAt} />.
-              </p>
+              <>
+                <p className="say done">
+                  <FiCheck aria-hidden /> Completed on <On d={completedAt} />.
+                </p>
+                <DeliveryLinks links={deliveryLinks} />
+              </>
             )}
             {c.status === "cancelled" && (
               <p className="say">
@@ -662,6 +795,7 @@ function LegacyNext({ c, side, config, busy, act, post }) {
         </p>
       )}
       {c.status === "submitted" && c.submission && <p className="submission">“{c.submission}”</p>}
+      {(c.status === "submitted" || c.status === "released") && <DeliveryLinks links={c.submissionLinks} />}
       <div className="actions">
         {side === "client" && c.status === "awaiting_payment" && (
           <>

@@ -39,7 +39,7 @@ const AboutPage = () => (
               WorkHive.
             </li>
             <li>
-              The freelancer does the work, then uses <b>Submit the work</b> on the project, with a note. It now shows <b>Work delivered</b>.
+              The freelancer does the work, then uses <b>Submit the work</b> on the project, with links to the work and a note. It now shows <b>Work delivered</b>.
             </li>
             <li>
               The client reviews it and presses <b>Mark complete</b>, and the project shows <b>Completed</b>. If something needs fixing, the client uses{" "}
@@ -71,7 +71,8 @@ const AboutPage = () => (
             <h3>Where do I submit my work?</h3>
             <p>
               On your <Link to="/Dashboard?tab=working">dashboard</Link>, open the project and use <b>Submit the work</b>. Write a note saying what you
-              delivered. WorkHive doesn't host files, so put a link to the work in the note or in Messages.
+              delivered, and add up to 5 links to the work: a Google Drive or Dropbox folder, a GitHub repo, a Figma file or a live site. WorkHive doesn't host
+              files, so set each link's sharing so the client can open it.
             </p>
             <h3>How do I mark a project complete?</h3>
             <p>

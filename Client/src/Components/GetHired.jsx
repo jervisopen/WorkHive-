@@ -47,7 +47,7 @@ const GetHired = () => {
             </li>
             <li className="fl-card">
               <h2>Do the work</h2>
-              <p>When a client hires you, the project shows up on your dashboard with the agreed price and time. Message them there, submit the work with a note, and they mark it complete or ask for changes.</p>
+              <p>When a client hires you, the project shows up on your dashboard with the agreed price and time. Message them there, submit the work with links to it and a note, and they mark it complete or ask for changes.</p>
               {freelancer && (
                 <Link to="/Dashboard?tab=working&view=contracts" className="fl-btn fl-btn-line">
                   See your projects

@@ -12,12 +12,20 @@ const mongoose = require('mongoose');
 // With Razorpay Route the freelancer's share sat in a transfer ON HOLD until release. In "tracked"
 // mode and for crypto the platform held the money; `payout` says whether the freelancer was paid.
 // Their history and provider IDs are never changed.
+// A link the freelancer hands the work over with (a Drive folder, a repo, a live site). WorkHive
+// stores no files: the work stays wherever the freelancer shared it.
+const linkSchema = new mongoose.Schema({
+    url: { type: String, maxlength: 500, required: true },
+    label: { type: String, maxlength: 60 },
+}, { _id: false });
+
 const eventSchema = new mongoose.Schema({
     at: { type: Date, default: Date.now },
     by: { type: String, enum: ['client', 'freelancer', 'system'], default: 'system' },
     type: String,
     note: String,
     ref: String,          // the provider's payment / refund ID an event is about, so a repeated callback is recorded once
+    links: { type: [linkSchema], default: undefined },   // a delivery's links, kept with each submission
 }, { _id: false });
 
 const contractSchema = new mongoose.Schema({
@@ -73,6 +81,7 @@ const contractSchema = new mongoose.Schema({
     payout: { type: String, enum: ['none', 'held', 'due', 'paid', 'refund_due', 'wallet'] },
     strayRefunds: { type: [String], default: undefined },   // Razorpay payment IDs already sent back automatically
     submission: String,                                  // the freelancer's note with the latest delivery
+    submissionLinks: { type: [linkSchema], default: undefined }, // and its links
     // set while a money action (pay, release, refund, cancel) is talking to the provider, so two
     // clicks or two people can't act on the same older contract at once
     busy: { type: String },

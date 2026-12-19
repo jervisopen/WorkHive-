@@ -1100,6 +1100,101 @@ const Board = styled.div`
   .note-form .fl-field textarea {
     min-height: 96px;
   }
+  .links-set {
+    display: grid;
+    gap: 10px;
+    margin: 0;
+    padding: 0;
+    border: 0;
+    min-width: 0;
+  }
+  .links-set legend {
+    margin: 0 0 2px;
+    padding: 0;
+    font-weight: 700;
+    font-size: 1rem;
+    color: var(--fl-ink);
+  }
+  .links-set .hint {
+    margin: 0;
+    color: var(--fl-ink-3);
+    font-size: 0.9rem;
+  }
+  .link-row {
+    display: grid;
+    grid-template-columns: minmax(0, 1.6fr) minmax(0, 1fr) auto;
+    gap: 10px;
+    align-items: end;
+  }
+  .link-row[data-invalid] input[type="url"] {
+    border-color: var(--fl-danger);
+  }
+  .note-form .link-remove,
+  .note-form .link-add {
+    height: 42px;
+    padding: 0 14px;
+    font-size: 0.9rem;
+  }
+  .link-add {
+    justify-self: start;
+  }
+  @media (max-width: 560px) {
+    .link-row {
+      grid-template-columns: 1fr;
+    }
+    .note-form .link-remove {
+      justify-self: start;
+    }
+  }
+  .delivery-links {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin: 10px 0 0;
+    padding: 0;
+    list-style: none;
+  }
+  .delivery-links a {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    max-width: 100%;
+    min-height: 42px;
+    padding: 8px 14px;
+    border: 2px solid var(--fl-line-strong);
+    border-radius: var(--fl-radius-sm);
+    background: var(--fl-surface, var(--fl-field));
+    color: var(--fl-ink);
+    font-weight: 600;
+    text-decoration: none;
+    flex-wrap: wrap;
+    column-gap: 8px;
+    row-gap: 2px;
+  }
+  .delivery-links .dl-name {
+    overflow-wrap: anywhere;
+  }
+  .delivery-links a:hover {
+    border-color: var(--fl-clay-edge);
+  }
+  .delivery-links a:focus-visible {
+    outline: 3px solid var(--fl-focus, var(--fl-clay-edge));
+    outline-offset: 2px;
+  }
+  .delivery-links .dl-host {
+    white-space: nowrap;
+    color: var(--fl-ink-3);
+    font-weight: 500;
+    font-size: 0.85rem;
+  }
+  .sr-only {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip: rect(0 0 0 0);
+    white-space: nowrap;
+  }
   .row {
     display: flex;
     flex-wrap: wrap;
