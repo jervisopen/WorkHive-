@@ -41,7 +41,9 @@ vendorAccountSchema.index({ user: 1, provider: 1, mode: 1 }, { unique: true });
 const WORK = ['not_started', 'in_progress', 'submitted', 'changes_requested', 'approved', 'cancelled'];
 // collected: pay-in only, paid into WorkHive's own provider account in test mode; nothing is paid out
 const MONEY = ['unpaid', 'payment_pending', 'payment_failed', 'paid_to_freelancer', 'held_by_provider', 'collected', 'release_requested',
-    'released', 'settled', 'refund_pending', 'refunded', 'partially_refunded', 'disputed'];
+    'released', 'settled', 'refund_pending', 'refunded', 'partially_refunded', 'disputed',
+    // the "pay up front" plan: WorkHive holds the payment in its own test account and records releases
+    'held_by_workhive', 'released_by_workhive'];
 const milestoneSchema = Schema({
     contract: { type: Id, ref: 'Contracts', required: true },
     seq: { type: Number, required: true },
@@ -54,7 +56,12 @@ const milestoneSchema = Schema({
     moneyStatus: { type: String, enum: MONEY, default: 'unpaid' },
     moneyBefore: String,           // the money status to go back to if a refund fails
     refundedAmount: { type: Number, default: 0 },
-    submissions: [{ _id: false, at: Date, note: String, links: { type: [{ _id: false, url: { type: String, maxlength: 500, required: true }, label: { type: String, maxlength: 60 } }], default: undefined } }],
+    // links: the client sees them at once; finalLinks: only once the payment is released to the freelancer
+    submissions: [{ _id: false, at: Date, note: String, links: { type: [{ _id: false, url: { type: String, maxlength: 500, required: true }, label: { type: String, maxlength: 60 } }], default: undefined }, finalLinks: { type: [{ _id: false, url: { type: String, maxlength: 500, required: true }, label: { type: String, maxlength: 60 } }], default: undefined } }],
+    advanceAmount: Number,         // pay-up-front plan: released to the freelancer when the client pays
+    advanceReleasedAt: Date,
+    finalReleasedAt: Date,
+    releasedBy: { type: String, enum: ['client', 'auto'] },
     changeRequests: [{ _id: false, at: Date, note: String }],
     approvedAt: Date,
     activePayment: { type: Id, ref: 'Payment' },

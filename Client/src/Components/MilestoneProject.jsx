@@ -6,11 +6,11 @@
 import React, { useCallback, useEffect, useId, useRef, useState } from "react";
 import styled from "styled-components";
 import { Link } from "react-router-dom";
-import { FiCheck, FiClock, FiPackage, FiRefreshCw, FiRotateCcw } from "react-icons/fi";
+import { FiCheck, FiClock, FiLock, FiPackage, FiRefreshCw, FiRotateCcw } from "react-icons/fi";
 import { api, rupees } from "../Helpers/api";
 import ActionButton from "./ActionButton";
 import MessageButton from "./MessageButton";
-import { Confirm, On, nameOf, SubmitWork, DeliveryLinks } from "./ProjectCard";
+import { Confirm, On, nameOf, SubmitWork, DeliveryLinks, checkLink, MAX_LINKS } from "./ProjectCard";
 
 // Razorpay's checkout script, loaded once, only when someone pays
 const loadScript = (src) =>
@@ -30,11 +30,11 @@ const CONTRACT = {
   cancelled: { label: "Offer ended", tone: "off" },
 };
 const MONEY_TONE = {
-  unpaid: "", payment_pending: "wait", payment_failed: "bad", paid_to_freelancer: "ok", held_by_provider: "ok", collected: "ok", release_requested: "wait",
+  unpaid: "", payment_pending: "wait", payment_failed: "bad", paid_to_freelancer: "ok", held_by_provider: "ok", collected: "ok", held_by_workhive: "ok", released_by_workhive: "done", release_requested: "wait",
   released: "ok", settled: "done", refund_pending: "wait", refunded: "off", partially_refunded: "off", disputed: "bad",
 };
 const MONEY_LABEL = {
-  unpaid: "Not paid", payment_pending: "Being confirmed", payment_failed: "Payment failed", paid_to_freelancer: "Paid", held_by_provider: "Paid, held", collected: "Paid",
+  unpaid: "Not paid", payment_pending: "Being confirmed", payment_failed: "Payment failed", paid_to_freelancer: "Paid", held_by_provider: "Paid, held", collected: "Paid", held_by_workhive: "Paid, held", released_by_workhive: "Released",
   release_requested: "Release requested", released: "Released", settled: "In the bank", refund_pending: "Refund pending", refunded: "Refunded",
   partially_refunded: "Part refunded", disputed: "Disputed",
 };
@@ -105,6 +105,8 @@ export default function MilestoneProject({ c: listed, side, pay, onChanged }) {
   const pct = v.feeSchedule ? v.feeSchedule.commissionBps / 100 : 0;
   // the "test money" wording is for the internal test provider, which only runs locally
   const testMode = v.providerMode === "test" && v.provider === "fake";
+  const upfront = v.plan === "upfront";
+  const advance = upfront && v.milestones[0] ? v.milestones[0].advanceAmount : 0;
 
   return (
     <Card as="li" className={`contract fl-card ms-card${yours ? " yours" : ""}`} aria-labelledby={headId}>
@@ -138,6 +140,22 @@ export default function MilestoneProject({ c: listed, side, pay, onChanged }) {
       </div>
 
       <div className="deal">
+        {upfront ? (
+          <dl>
+            <div>
+              <dt>Price, paid up front</dt>
+              <dd>{rupees(v.totals.price)}</dd>
+            </div>
+            <div>
+              <dt>Advance ({v.advancePct}%)</dt>
+              <dd>{rupees(advance)}</dd>
+            </div>
+            <div>
+              <dt>Released on approval</dt>
+              <dd>{rupees(v.totals.price - advance)}</dd>
+            </div>
+          </dl>
+        ) : (
         <dl>
           <div>
             <dt>Price</dt>
@@ -160,8 +178,11 @@ export default function MilestoneProject({ c: listed, side, pay, onChanged }) {
             <dd>{v.milestones.length}</dd>
           </div>
         </dl>
+        )}
         <p className="hint">
-          {v.paymentMode === "p_collect"
+          {upfront
+            ? `The client pays the whole price first and WorkHive holds it. The advance goes to ${side === "freelancer" ? "you" : otherName} as soon as it's paid; the rest when ${side === "client" ? "you approve" : "the client approves"} the work, or automatically ${v.autoReleaseDays} days after delivery. The final files open for the client once it's released.`
+            : v.paymentMode === "p_collect"
             ? `Each milestone is paid through ${P}'s checkout. Payouts to freelancers aren't connected, so payments aren't passed on to ${side === "freelancer" ? "you" : otherName}.`
             : held
             ? `Each milestone is paid through ${P}, which holds ${side === "freelancer" ? "your" : `${otherName}'s`} share until ${side === "client" ? "you approve" : "the client approves"} the work. WorkHive never holds the money. The fee comes out of the freelancer's share; ${P}'s own charges show once it reports them.`
@@ -253,7 +274,9 @@ function Offer({ v, side, otherName, vendor, P, busy, act, post, loadVendor, tes
           label="Accept the offer"
           icon={<FiCheck aria-hidden />}
           question={
-            collect
+            v.plan === "upfront"
+              ? `Accept ${rupees(v.totals.price)}, paid up front? You get ${rupees(v.milestones[0].advanceAmount)} as soon as the client pays, and the rest when they approve your work, or ${v.autoReleaseDays} days after you send it.`
+              : collect
               ? `Accept ${v.milestones.length} milestone${v.milestones.length === 1 ? "" : "s"} for ${rupees(v.totals.price)}? Payouts to freelancers aren't connected, so these payments won't reach your bank.`
               : `Accept ${v.milestones.length} milestone${v.milestones.length === 1 ? "" : "s"} for ${rupees(v.totals.price)}, with WorkHive's fee of ${rupees(v.totals.commission)} from your share?`
           }
@@ -281,6 +304,7 @@ function MilestonePreview({ v, side }) {
           <span className="a">
             {rupees(m.amount)}
             {side === "freelancer" && v.paymentMode !== "p_collect" && <small> · you receive {rupees(m.freelancerShare)}</small>}
+            {v.plan === "upfront" && m.advanceAmount > 0 && <small> · {rupees(m.advanceAmount)} advance</small>}
           </span>
         </li>
       ))}
@@ -423,7 +447,7 @@ function Milestone({ m, v, side, otherName, flName, P, busy, act, post, openChec
   const live = pays.find((p) => ["captured", "refunded", "partially_refunded"].includes(p.status)) || pays[pays.length - 1];
   const refund = v.refunds.filter((r) => r.milestone === m._id).slice(-1)[0];
   const isOpen = checkout && checkout.milestoneId === m._id;
-  const done = m.workStatus === "approved" && ["settled", "paid_to_freelancer", "collected"].includes(m.moneyStatus);
+  const done = m.workStatus === "approved" && ["settled", "paid_to_freelancer", "collected", "released_by_workhive"].includes(m.moneyStatus);
   const held = v.paymentMode === "d_split_hold";
 
   const startPay = () =>
@@ -517,6 +541,21 @@ function Milestone({ m, v, side, otherName, flName, P, busy, act, post, openChec
           </p>
           <DeliveryLinks links={lastSub.links} />
           {lastSub.note && <p className="quote">“{lastSub.note}”</p>}
+          {lastSub.finalLinks && lastSub.finalLinks.length > 0 && (
+            <>
+              <p className="c-sub">{side === "freelancer" && m.moneyStatus !== "released_by_workhive" ? "Final files (the client gets these once the payment is released)" : "Final files"}</p>
+              <DeliveryLinks links={lastSub.finalLinks} />
+            </>
+          )}
+          {lastSub.finalLinksLocked > 0 && (
+            <p className="locked">
+              <FiLock aria-hidden />
+              <span>
+                {lastSub.finalLinksLocked === 1 ? "1 final file link opens" : `${lastSub.finalLinksLocked} final file links open`} when you approve
+                {m.autoReleaseAt ? <>, or automatically on <On d={m.autoReleaseAt} /> if you don't answer</> : ""}.
+              </span>
+            </p>
+          )}
         </div>
       )}
 
@@ -544,6 +583,7 @@ function Milestone({ m, v, side, otherName, flName, P, busy, act, post, openChec
           )}
           {side === "freelancer" && ["in_progress", "changes_requested"].includes(m.workStatus) && (
             <SubmitMilestone
+              upfront={v.plan === "upfront"}
               m={m}
               otherName={otherName}
               busy={busy}
@@ -556,10 +596,10 @@ function Milestone({ m, v, side, otherName, flName, P, busy, act, post, openChec
               <Confirm
                 label="Approve the work"
                 icon={<FiCheck aria-hidden />}
-                question={held ? `Approve this milestone and ask ${P} to release ${rupees(m.freelancerShare)} to ${otherName}? This can't be undone.` : `Approve this milestone's work?`}
+                question={v.plan === "upfront" ? `Approve the work and release ${rupees(m.amount - m.advanceAmount)} to ${otherName}? The final files open for you. This can't be undone.` : held ? `Approve this milestone and ask ${P} to release ${rupees(m.freelancerShare)} to ${otherName}? This can't be undone.` : `Approve this milestone's work?`}
                 yes="Approve"
                 k={k("approve")}
-                run={() => act(k("approve"), () => post(path("approve")), held ? `Approved. ${P} was asked to release ${otherName}'s share.` : "Approved.")}
+                run={() => act(k("approve"), () => post(path("approve")), v.plan === "upfront" ? `Approved. ${rupees(m.amount - m.advanceAmount)} is released to ${otherName} and the final files are open.` : held ? `Approved. ${P} was asked to release ${otherName}'s share.` : "Approved.")}
                 disabled={!!busy}
               />
               <NoteAction
@@ -577,8 +617,14 @@ function Milestone({ m, v, side, otherName, flName, P, busy, act, post, openChec
           )}
           {m.canRefund && (
             <Confirm
-              label={side === "client" ? "Ask for a refund" : "Refund the client"}
-              question={`Refund ${rupees(m.amount - m.refundedAmount)} to the client through ${P}? ${side === "client" ? "The milestone ends." : "You won't be paid for this milestone."}`}
+              label={v.plan === "upfront" ? (side === "client" ? "Call off the project" : "Call off and refund in full") : side === "client" ? "Ask for a refund" : "Refund the client"}
+              question={
+                v.plan === "upfront"
+                  ? side === "client"
+                    ? `Call off the project and get ${rupees(m.amount - m.advanceAmount)} back through ${P}? The ${rupees(m.advanceAmount)} advance stays with ${otherName}.`
+                    : `Refund the full ${rupees(m.amount)} to ${otherName} through ${P}, your advance included? The project ends.`
+                  : `Refund ${rupees(m.amount - m.refundedAmount)} to the client through ${P}? ${side === "client" ? "The milestone ends." : "You won't be paid for this milestone."}`
+              }
               yes="Refund"
               tone="line"
               k={k("refund")}
@@ -600,7 +646,7 @@ function Milestone({ m, v, side, otherName, flName, P, busy, act, post, openChec
 }
 
 // "Submit the work" opens the same links-and-note form regular projects use.
-function SubmitMilestone({ m, otherName, busy, sending, send }) {
+function SubmitMilestone({ m, otherName, busy, sending, send, upfront }) {
   const [open, setOpen] = useState(false);
   if (!open)
     return (
@@ -608,6 +654,7 @@ function SubmitMilestone({ m, otherName, busy, sending, send }) {
         <FiPackage aria-hidden /> Submit the work
       </button>
     );
+  if (upfront) return <SubmitUpfront m={m} otherName={otherName} busy={busy} sending={sending} send={send} close={() => setOpen(false)} />;
   return (
     <SubmitWork
       c={{ _id: m._id }}
@@ -620,6 +667,99 @@ function SubmitMilestone({ m, otherName, busy, sending, send }) {
       onCancel={() => setOpen(false)}
       hintText={`${otherName} opens the links, then approves this milestone or asks for changes.`}
     />
+  );
+}
+
+// Pay up front: preview links the client sees now, and the final files, which stay locked until
+// the payment is released. The server checks the links again and hides the final ones.
+const blankLinks = () => [{ url: "", label: "" }];
+function LinkRows({ id, legend, hint, rows, setRows, bad, refs, placeholder }) {
+  const set = (i, key, value) => setRows(rows.map((l, j) => (j === i ? { ...l, [key]: value } : l)));
+  return (
+    <fieldset className="links-set" aria-describedby={`${id}-hint`}>
+      <legend>{legend}</legend>
+      <p className="hint" id={`${id}-hint`}>
+        {hint}
+      </p>
+      {rows.map((l, i) => (
+        <div className="link-row" key={i} data-invalid={bad === i || undefined}>
+          <div className="fl-field">
+            <label htmlFor={`${id}-url-${i}`}>Link {rows.length > 1 ? i + 1 : ""}</label>
+            <input id={`${id}-url-${i}`} ref={(el) => (refs.current[i] = el)} type="url" inputMode="url" autoComplete="off" spellCheck={false} maxLength={500} placeholder="https://" value={l.url} onChange={(e) => set(i, "url", e.target.value)} aria-invalid={bad === i} />
+          </div>
+          <div className="fl-field">
+            <label htmlFor={`${id}-label-${i}`}>Name (optional)</label>
+            <input id={`${id}-label-${i}`} type="text" maxLength={60} placeholder={placeholder} value={l.label} onChange={(e) => set(i, "label", e.target.value)} />
+          </div>
+          {rows.length > 1 && (
+            <button type="button" className="fl-btn fl-btn--line link-remove" onClick={() => setRows(rows.filter((_, j) => j !== i))} aria-label={`Remove link ${i + 1}`}>
+              Remove
+            </button>
+          )}
+        </div>
+      ))}
+      {rows.length < MAX_LINKS && (
+        <button type="button" className="fl-btn fl-btn--line link-add" onClick={() => setRows([...rows, { url: "", label: "" }])}>
+          + Add another link
+        </button>
+      )}
+    </fieldset>
+  );
+}
+function SubmitUpfront({ m, otherName, busy, sending, send, close }) {
+  const id = `up-${m._id}`;
+  const [preview, setPreview] = useState(blankLinks);
+  const [final, setFinal] = useState(blankLinks);
+  const [note, setNote] = useState("");
+  const [error, setError] = useState(null); // { set: 'links' | 'finalLinks' | 'note', index, text }
+  const pRefs = useRef([]);
+  const fRefs = useRef([]);
+  const noteRef = useRef(null);
+  const show = (set, index, text) => {
+    setError({ set, index, text });
+    const el = set === "links" ? pRefs.current[index] : set === "finalLinks" ? fRefs.current[index] : noteRef.current;
+    if (el) el.focus();
+  };
+  const filled = (rows) => rows.filter((l) => l.url.trim()).map((l) => ({ url: l.url.trim(), ...(l.label.trim() ? { label: l.label.trim() } : {}) }));
+  const submit = async (e) => {
+    e.preventDefault();
+    for (const [set, rows] of [["links", preview], ["finalLinks", final]])
+      for (let i = 0; i < rows.length; i++) {
+        const why = checkLink(rows[i].url, i + 1);
+        if (why) return show(set, i, set === "finalLinks" ? why.replace(/^Link /, "Final link ") : why);
+      }
+    if (!filled(final).length) return show("finalLinks", 0, `Add at least one link to the final files. ${otherName} gets them once the payment is released to you.`);
+    setError(null);
+    const r = await send({ note: note.trim(), links: filled(preview), finalLinks: filled(final) });
+    if (r && r.ok) close();
+    else if (r && r.data && (r.data.field === "links" || r.data.field === "finalLinks")) show(r.data.field, typeof r.data.index === "number" ? r.data.index : 0, r.data.error || "Check the links.");
+  };
+  const errFor = (set) =>
+    error && error.set === set ? (
+      <p className="fl-error" role="alert">
+        {error.text}
+      </p>
+    ) : null;
+  return (
+    <form className="note-form submit-work" onSubmit={submit} noValidate>
+      <LinkRows id={`${id}-p`} legend="Preview (optional)" hint={`${otherName} sees these straight away: screenshots, a demo, a watermarked copy.`} rows={preview} setRows={(r) => { setPreview(r); setError(null); }} bad={error && error.set === "links" ? error.index : -1} refs={pRefs} placeholder="Preview" />
+      {errFor("links")}
+      <LinkRows id={`${id}-f`} legend="Final files" hint={`Locked until the payment is released to you: when ${otherName} approves, or 7 days after you send the work. Set sharing so ${otherName} can open them.`} rows={final} setRows={(r) => { setFinal(r); setError(null); }} bad={error && error.set === "finalLinks" ? error.index : -1} refs={fRefs} placeholder="Final files" />
+      {errFor("finalLinks")}
+      <div className="fl-field">
+        <label htmlFor={`${id}-note`}>Note for {otherName} (optional)</label>
+        <textarea id={`${id}-note`} ref={noteRef} rows={3} maxLength={2000} value={note} onChange={(e) => setNote(e.target.value)} placeholder="What you delivered, and anything they should check first." />
+      </div>
+      {errFor("note")}
+      <div className="row">
+        <ActionButton type="submit" disabled={!!busy} busy={sending} busyLabel="Submitting your work">
+          <FiPackage aria-hidden /> Submit the work
+        </ActionButton>
+        <button type="button" className="fl-btn fl-btn-line" onClick={close}>
+          Cancel
+        </button>
+      </div>
+    </form>
   );
 }
 
@@ -950,6 +1090,23 @@ const Card = styled.li`
     .pf-grid {
       grid-template-columns: 1fr;
     }
+  }
+  .c-sub {
+    margin: 10px 0 4px;
+    font-weight: 700;
+    font-size: 0.9rem;
+  }
+  .locked {
+    display: flex;
+    align-items: flex-start;
+    gap: 6px;
+    margin: 10px 0 0;
+    font-size: 0.9rem;
+    color: var(--fl-ink-2);
+  }
+  .locked svg {
+    flex: none;
+    margin-top: 3px;
   }
   .pay-note {
     flex-basis: 100%;

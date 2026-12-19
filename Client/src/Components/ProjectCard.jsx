@@ -207,8 +207,8 @@ function NoteForm({ id, open: openLabel, label, hint, send, sendBusy, emptyError
 
 // The freelancer's delivery: a note and a button. Shows the client's latest change request above it.
 // The same checks the server makes, so a mistake shows before anything is sent.
-const MAX_LINKS = 5;
-const checkLink = (text, n) => {
+export const MAX_LINKS = 5;
+export const checkLink = (text, n) => {
   const t = text.trim();
   if (!t) return null;
   if (t.length > 500) return `Link ${n} is too long. Use a shorter share link.`;

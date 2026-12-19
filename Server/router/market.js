@@ -267,7 +267,10 @@ router.post('/jobs/:id/proposals', authenticate, needSide('freelancer'), wrap(as
     if (!Number.isFinite(rupees) || rupees < 100 || rupees > 1000000) return fail(res, 422, 'Enter an amount between ₹100 and ₹10,00,000.');
     if (coverLetter.length < 30) return fail(res, 422, 'Tell them a little more: at least 30 characters about how you would do the work.');
     if (await Proposal.findOne({ job: job._id, freelancer: req.userId, status: { $in: ['pending', 'accepted'] } })) return fail(res, 409, 'You have already sent a proposal for this job.');
-    const p = await new Proposal({ job: job._id, freelancer: req.userId, client: job.postedBy, amount: toPaise(rupees), duration, coverLetter: coverLetter.slice(0, 4000) }).save();
+    // the advance: 10-50% of the price, released as soon as the client pays (30% if not given)
+    const advancePct = b.advancePct == null || b.advancePct === '' ? 30 : Number(b.advancePct);
+    if (!Number.isInteger(advancePct) || advancePct < 10 || advancePct > 50) return fail(res, 422, 'Choose an advance between 10% and 50%.');
+    const p = await new Proposal({ job: job._id, freelancer: req.userId, client: job.postedBy, amount: toPaise(rupees), duration, coverLetter: coverLetter.slice(0, 4000), advancePct }).save();
     res.status(201).json(p);
 }));
 

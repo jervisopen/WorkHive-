@@ -8,6 +8,8 @@ const proposalSchema = new mongoose.Schema({
     amount: { type: Number, required: true },            // paise
     duration: { type: String, default: '' },
     coverLetter: { type: String, required: true, maxlength: 4000 },
+    // the share of the price the freelancer gets as soon as the client pays (the "pay up front" plan)
+    advancePct: { type: Number, min: 10, max: 50 },
     status: { type: String, enum: ['pending', 'accepted', 'declined', 'withdrawn'], default: 'pending', index: true },
 }, { timestamps: true });
 

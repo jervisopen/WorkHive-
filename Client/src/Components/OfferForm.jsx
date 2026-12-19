@@ -16,7 +16,62 @@ const toPaise = (v) => {
 // the same rounding the server uses: basis points, half up
 const commissionOf = (paise, bps) => Math.floor((paise * bps + 5000) / 10000);
 
-export default function OfferForm({ proposal, freelancerName, jobTitle, pay, onSend, onCancel, busy }) {
+export default function OfferForm(props) {
+  return props.pay.model === "p_collect" ? <UpfrontOffer {...props} /> : <MilestoneOffer {...props} />;
+}
+
+// Pay up front: one payment for the whole price; the advance is what the freelancer set in the
+// proposal. The client only adds what's included; the server builds the payment from the proposal.
+function UpfrontOffer({ proposal, freelancerName, pay, onSend, onCancel, busy }) {
+  const uid = useId();
+  const [scope, setScope] = useState("");
+  const total = proposal.amount;
+  const pct = Math.min(50, Math.max(10, proposal.advancePct || 30));
+  const advance = Math.round((total * pct) / 10000) * 100;
+  const tooBig = total > pay.maxMilestone;
+  const submit = async (e) => {
+    e.preventDefault();
+    if (tooBig) return;
+    await onSend({ proposal: proposal._id, terms: { scope: scope.trim() } });
+  };
+  return (
+    <Form className="offer-form" onSubmit={submit} noValidate aria-labelledby={`${uid}-h`}>
+      <h4 id={`${uid}-h`}>Offer to {freelancerName}, paid up front</h4>
+      <dl className="upfront">
+        <div>
+          <dt>You pay first</dt>
+          <dd>{rupees(total)}</dd>
+        </div>
+        <div>
+          <dt>{freelancerName}'s advance ({pct}%)</dt>
+          <dd>{rupees(advance)}</dd>
+        </div>
+        <div>
+          <dt>Released when you approve</dt>
+          <dd>{rupees(total - advance)}</dd>
+        </div>
+      </dl>
+      <p className="hint">
+        After {freelancerName} accepts, you pay the whole {rupees(total)} through {pay.providerName}. WorkHive holds it: the advance goes to {freelancerName} straight away so they can start, and the rest when you approve the work. If you don't approve or ask for changes within 7 days of delivery, the rest is released automatically. The final files open for you once it's released.
+      </p>
+      {tooBig && <p className="fl-error" role="alert">{`A project paid through WorkHive can be at most ${rupees(pay.maxMilestone)}. Hire without paying through WorkHive instead.`}</p>}
+      <div className="fl-field">
+        <label htmlFor={`${uid}-scope`}>What's included (optional)</label>
+        <textarea id={`${uid}-scope`} rows={2} maxLength={4000} value={scope} onChange={(e) => setScope(e.target.value)} placeholder="The work, what you'll receive, and how many rounds of changes." />
+      </div>
+      <div className="row">
+        <ActionButton type="submit" busy={busy} busyLabel="Sending the offer" disabled={tooBig}>
+          Send the offer
+        </ActionButton>
+        <button type="button" className="fl-btn fl-btn-line" onClick={onCancel}>
+          Cancel
+        </button>
+      </div>
+    </Form>
+  );
+}
+
+function MilestoneOffer({ proposal, freelancerName, jobTitle, pay, onSend, onCancel, busy }) {
   const uid = useId();
   const total = proposal.amount;
   const [rows, setRows] = useState([{ title: jobTitle ? `${jobTitle}` : "", amount: String(total / 100) }]);
@@ -55,9 +110,7 @@ export default function OfferForm({ proposal, freelancerName, jobTitle, pay, onS
       <h4 id={`${uid}-h`}>Offer to {freelancerName}, paid by milestone</h4>
       <p className="hint">
         Split the {rupees(total)} into milestones. After {freelancerName} accepts, you pay each milestone through {pay.providerName}
-        {pay.model === "p_collect"
-          ? `'s checkout. Payouts to freelancers aren't connected, so payments aren't passed on to ${freelancerName}.`
-          : pay.model === "f1_direct"
+        {pay.model === "f1_direct"
           ? `, straight into ${freelancerName}'s own account there. WorkHive never holds the money.`
           : `, which holds ${freelancerName}'s share until you approve that milestone's work. WorkHive never holds the money.`}
       </p>
@@ -150,6 +203,29 @@ const Form = styled.form`
   }
   .fl-field textarea {
     min-height: 76px;
+  }
+  .upfront {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 8px;
+    margin: 0;
+  }
+  .upfront div {
+    min-width: 0;
+  }
+  .upfront dt {
+    font-size: 0.8rem;
+    color: var(--fl-ink-3);
+  }
+  .upfront dd {
+    margin: 2px 0 0;
+    font-weight: 700;
+    font-variant-numeric: tabular-nums;
+  }
+  @media (max-width: 520px) {
+    .upfront {
+      grid-template-columns: 1fr;
+    }
   }
   .test-note {
     margin: 0;

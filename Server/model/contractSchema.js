@@ -43,7 +43,11 @@ const contractSchema = new mongoose.Schema({
         default: 'active',
         index: true,
     },
-    flow: { type: String, enum: ['direct', 'managed'] },  // 'direct' on every contract made from now on; absent on older ones
+    flow: { type: String, enum: ['direct', 'managed'] },
+    // 'upfront': the client pays the whole price first and WorkHive holds it (test mode): the advance
+    // is released at once, the rest when the client approves or AUTO_RELEASE_DAYS after delivery
+    plan: { type: String, enum: ['milestones', 'upfront'] },
+    advancePct: Number,  // 'direct' on every contract made from now on; absent on older ones
     // ---- milestone payments (flow 'managed', lib/payments; only while PAYMENTS_MODE is on) ----
     // offered -> active (both accepted) -> completed, or offered -> cancelled. Money lives on the
     // milestones and payments, never on the contract.

@@ -89,9 +89,21 @@ const applyPaymentFact = async (fact, { by = 'provider_fact' } = {}) => {
                 applied.push('payment.captured');
                 const held = payment.paymentMode === 'd_split_hold';
                 const collect = payment.paymentMode === 'p_collect';
-                const next = held ? 'held_by_provider' : collect ? 'collected' : 'paid_to_freelancer';
-                const mr = await setMilestone(m, PAYABLE, { moneyStatus: next, activePayment: payment._id }, session);
+                const ct = collect ? await Contract.findById(payment.contract).select('plan freelancer').session(session || null).lean() : null;
+                const upfront = Boolean(ct && ct.plan === 'upfront');
+                const next = held ? 'held_by_provider' : upfront ? 'held_by_workhive' : collect ? 'collected' : 'paid_to_freelancer';
+                // pay up front: the advance goes to the freelancer and the work starts, in the same step
+                const extra = upfront ? { advanceReleasedAt: new Date(), ...(m.workStatus === 'not_started' ? { workStatus: 'in_progress' } : {}) } : {};
+                const mr = await setMilestone(m, PAYABLE, { moneyStatus: next, activePayment: payment._id, ...extra }, session);
                 if (mr.modifiedCount) applied.push(`milestone.${next}`);
+                if (mr.modifiedCount && upfront && m.advanceAmount > 0) {
+                    await postJournal({
+                        mode: payment.mode, provider: payment.provider, providerRef: fact.id, contract: payment.contract, milestone: payment.milestone,
+                        journalId: `release_advance:${payment.milestone}`, source: { type: 'advance_release', id: String(payment.milestone) }, memo: 'Advance released when the client paid',
+                        legs: [{ account: acct.collected(payment), debit: m.advanceAmount }, { account: `released_to_freelancer:${ct.freelancer}`, credit: m.advanceAmount }],
+                    }, session);
+                    await audit({ actor: PROVIDER, action: 'milestone.advance_released', target: { type: 'milestone', id: String(payment.milestone) }, after: { amount: m.advanceAmount } }, session);
+                }
                 const base = { mode: payment.mode, provider: payment.provider, providerRef: fact.id, contract: payment.contract, milestone: payment.milestone };
                 await postJournal({
                     ...base, journalId: `capture:${payment._id}`, source: { type: 'capture', id: String(payment._id) }, memo: held ? `Captured; ${payment.provider} holds the share` : collect ? `Captured into WorkHive's ${payment.provider} test account; nothing paid out` : `Captured on the freelancer's own ${payment.provider} account`,
@@ -173,6 +185,18 @@ const applyRefundFact = async (fact, { by = 'provider_fact' } = {}) => {
             const m = await Milestone.findOneAndUpdate({ _id: refund.milestone }, { $inc: { refundedAmount: refund.amount, version: 1 } }, { ...opt, new: true }).lean();
             const full = m.refundedAmount >= m.amount;
             await setMilestone(m, ['refund_pending'], { moneyStatus: full ? 'refunded' : 'partially_refunded' }, session);
+            const ct = await Contract.findById(refund.contract).select('plan freelancer').session(session || null).lean();
+            if (ct && ct.plan === 'upfront') {
+                // the project is called off; a full refund (by the freelancer) takes back the advance too
+                await Milestone.updateOne({ _id: m._id, workStatus: { $in: ['not_started', 'in_progress', 'submitted', 'changes_requested'] } }, { $set: { workStatus: 'cancelled' } }, opt);
+                if (full && m.advanceReleasedAt && m.advanceAmount > 0) {
+                    await postJournal({
+                        journalId: `advance_back:${m._id}`, source: { type: 'advance_back', id: String(refund._id) }, mode: refund.mode, provider: refund.provider, providerRef: fact.id,
+                        contract: refund.contract, milestone: refund.milestone, memo: 'The freelancer refunded the advance too',
+                        legs: [{ account: `released_to_freelancer:${ct.freelancer}`, debit: m.advanceAmount }, { account: acct.collected(payment), credit: m.advanceAmount }],
+                    }, session);
+                }
+            }
             // a fully refunded milestone's work ends with it (approved work keeps its record)
             if (full) await Milestone.updateOne({ _id: m._id, workStatus: { $in: ['not_started', 'in_progress', 'submitted', 'changes_requested'] } }, { $set: { workStatus: 'cancelled' } }, opt);
             await Payment.updateOne({ _id: payment._id }, { $set: { status: full ? 'refunded' : 'partially_refunded', ...(payment.paymentMode === 'd_split_hold' && full ? { 'splits.0.state': 'reversed' } : {}) } }, opt);
@@ -216,17 +240,21 @@ const applyVendorFact = async (vendorAccount, fact) => {
 
 // --------------------------------------------------------------- finishing a contract
 // Complete once every milestone is approved (or cancelled) and its money is in a final state.
-const FINAL = { d_split_hold: ['settled', 'refunded', 'unpaid'], f1_direct: ['paid_to_freelancer', 'settled', 'refunded', 'unpaid'], p_collect: ['collected', 'refunded', 'unpaid'] };
+const FINAL = { d_split_hold: ['settled', 'refunded', 'unpaid'], f1_direct: ['paid_to_freelancer', 'settled', 'refunded', 'unpaid'], p_collect: ['collected', 'released_by_workhive', 'refunded', 'unpaid'] };
 const maybeComplete = async (contractId) => {
     const c = await Contract.findById(contractId).select('status paymentMode').lean();
     if (!c || c.status !== 'active') return false;
     const ms = await Milestone.find({ contract: contractId }).lean();
     const done = ms.length > 0 && ms.every((m) => {
-        if (m.workStatus === 'cancelled') return ['unpaid', 'payment_failed', 'refunded'].includes(m.moneyStatus);
+        if (m.workStatus === 'cancelled') return ['unpaid', 'payment_failed', 'refunded', 'partially_refunded'].includes(m.moneyStatus);
         if (m.moneyStatus === 'refunded') return true;
         return m.workStatus === 'approved' && FINAL[c.paymentMode].includes(m.moneyStatus) && m.moneyStatus !== 'unpaid';
     });
     if (!done) return false;
+    if (ms.every((m) => m.workStatus === 'cancelled')) {
+        const r = await Contract.updateOne({ _id: contractId, status: 'active' }, { $set: { status: 'cancelled' }, $push: { events: { by: 'system', type: 'cancelled', note: 'Called off and refunded' } } });
+        return r.modifiedCount > 0;
+    }
     const r = await Contract.updateOne({ _id: contractId, status: 'active' }, { $set: { status: 'completed', completedAt: new Date() }, $push: { events: { by: 'system', type: 'completed', note: 'Every milestone is finished' } } });
     return r.modifiedCount > 0;
 };

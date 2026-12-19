@@ -67,9 +67,11 @@ const loadContract = async (req, res, id) => {
 };
 const loadMilestone = async (req, res, need) => {
     if (!isId(req.params.id)) { fail(res, 404, NOT_YOURS); return null; }
-    const m = await Milestone.findById(req.params.id).lean();
+    let m = await Milestone.findById(req.params.id).lean();
     if (!m) { fail(res, 404, NOT_YOURS); return null; }
     const r = await loadContract(req, res, m.contract); if (!r) return null;
+    // a release that came due happens before anything else is done to the project
+    if (await svc.autoReleaseDue(r.c)) { m = await Milestone.findById(m._id).lean(); r.c = await Contract.findById(r.c._id).lean(); }
     if (need && r.role !== need) { fail(res, 403, need === 'client' ? 'Only the client on this project can do this.' : 'Only the freelancer on this project can do this.'); return null; }
     return { ...r, m };
 };
@@ -95,7 +97,7 @@ const contractView = async (c, role) => {
     const fl = await User.findById(c.freelancer).select('firstName name').lean();
     const flName = (fl && (fl.firstName || fl.name)) || 'the freelancer';
     return {
-        _id: c._id, title: c.title, status: c.status, role, paymentMode: c.paymentMode, provider: c.provider, providerName: providerName(c.provider), providerMode: c.providerMode,
+        _id: c._id, title: c.title, status: c.status, role, plan: c.plan || 'milestones', advancePct: c.advancePct || null, autoReleaseDays: svc.AUTO_RELEASE_DAYS, paymentMode: c.paymentMode, provider: c.provider, providerName: providerName(c.provider), providerMode: c.providerMode,
         client: c.client, freelancer: c.freelancer, terms: c.terms, feeSchedule: c.feeSchedule, totals: c.totals,
         acceptance: { client: c.acceptance && c.acceptance.client ? c.acceptance.client.at : null, freelancer: c.acceptance && c.acceptance.freelancer ? c.acceptance.freelancer.at : null },
         freelancerPaymentsReady: !config.needsVendor(c.paymentMode) || Boolean(vendor && vendor.status === 'active'),
@@ -105,7 +107,15 @@ const contractView = async (c, role) => {
                 _id: m._id, seq: m.seq, title: m.title, description: m.description, amount: m.amount, commission: m.commission, freelancerShare: m.freelancerShare,
                 workStatus: m.workStatus, work: WORK_WORDS[m.workStatus], moneyStatus: m.moneyStatus, refundedAmount: m.refundedAmount || 0,
                 money: moneyWords({ m, payment, provider: c.provider, side: role, freelancerName: flName, startRule: c.terms && c.terms.startRule }),
-                submissions: m.submissions, changeRequests: m.changeRequests, approvedAt: m.approvedAt || null,
+                // final files reach the client only once the payment is released to the freelancer
+                submissions: (m.submissions || []).map((s) => {
+                    const open = role === 'freelancer' || m.moneyStatus === 'released_by_workhive';
+                    const { finalLinks, ...rest } = s;
+                    return { ...rest, finalLinks: open ? finalLinks : undefined, finalLinksLocked: !open && finalLinks ? finalLinks.length : 0 };
+                }),
+                changeRequests: m.changeRequests, approvedAt: m.approvedAt || null,
+                advanceAmount: m.advanceAmount || 0, advanceReleasedAt: m.advanceReleasedAt || null, finalReleasedAt: m.finalReleasedAt || null, releasedBy: m.releasedBy || null,
+                autoReleaseAt: svc.autoReleaseAt(m),
                 canRefund: !svc.canRefund(c, m, role),
             };
         }),
@@ -139,6 +149,7 @@ router.post('/payments/offers', authenticate, limit, wrap(async (req, res) => {
 
 router.get('/payments/contracts/:id', authenticate, wrap(async (req, res) => {
     const r = await loadContract(req, res, req.params.id); if (!r) return;
+    if (await svc.autoReleaseDue(r.c)) return res.json(await contractView(await Contract.findById(r.c._id).lean(), r.role));
     res.json(await contractView(r.c, r.role));
 }));
 
@@ -183,7 +194,9 @@ router.post('/payments/milestones/:id/submit', authenticate, wrap(async (req, re
     const r = await loadMilestone(req, res, 'freelancer'); if (!r) return;
     const got = deliveryLinks((req.body || {}).links);
     if (got.error) return fail(res, 422, got.error, { field: 'links', index: got.index });
-    await svc.submitWork({ m: r.m, userId: req.userId, note: (req.body || {}).note, links: got.links }); await after(res, r);
+    const fin = deliveryLinks((req.body || {}).finalLinks);
+    if (fin.error) return fail(res, 422, fin.error.replace(/^Link /, 'Final link '), { field: 'finalLinks', index: fin.index });
+    await svc.submitWork({ c: r.c, m: r.m, userId: req.userId, note: (req.body || {}).note, links: got.links, finalLinks: fin.links }); await after(res, r);
 }));
 router.post('/payments/milestones/:id/changes', authenticate, wrap(async (req, res) => {
     const r = await loadMilestone(req, res, 'client'); if (!r) return;

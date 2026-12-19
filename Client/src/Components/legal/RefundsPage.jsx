@@ -3,7 +3,7 @@ import { Link } from "react-router-dom";
 import LegalPage, { usePublicConfig } from "./LegalPage";
 import { BUSINESS, UPDATED } from "../../Helpers/business";
 
-// New projects take no payment, so there is nothing to refund on them; only calling off applies.
+// New projects: hired without paying through WorkHive (nothing to refund), or paid up front (refunds through Razorpay).
 // The older-project rules are the ones the server still enforces for older contracts
 // (Server/router/market.js: cancel, refund, release).
 const RefundsPage = () => {
@@ -21,8 +21,17 @@ const RefundsPage = () => {
           title: "New projects",
           body: (
             <>
+              <h3>Paid up front through WorkHive</h3>
               <p>
-                WorkHive doesn't take payment for new projects, so there is nothing for WorkHive to refund on them. While a project is <b>In progress</b>, the
+                Before the work is delivered, the client can use <b>Call off the project</b> and gets back everything except the freelancer's advance, which
+                stays with the freelancer. Until the rest of the payment is released, the freelancer can use <b>Call off and refund in full</b>, which returns
+                everything, advance included. Once the client approves the work, or 7 days after delivery with no answer, the payment is released and can't be
+                refunded here. Refunds go back through Razorpay to the original payment method; banks usually take 5 to 7 working days after Razorpay processes
+                them.
+              </p>
+              <h3>Hired without paying through WorkHive</h3>
+              <p>
+                WorkHive takes no payment on these projects, so there is nothing for WorkHive to refund on them. While a project is <b>In progress</b>, the
                 client or the freelancer can call it off with <b>Call it off</b> on the <Link to="/Dashboard">dashboard</Link>. It then shows Called off, and the job opens again.
               </p>
               <p>

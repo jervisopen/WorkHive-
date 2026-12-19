@@ -26,6 +26,22 @@ const moneyWordsRaw = ({ m, payment, provider, side, freelancerName = 'the freel
             return you ? "The client's payment didn't go through." : "The payment didn't go through. Nothing was charged, or your bank will return it.";
         case 'paid_to_freelancer':
             return you ? `The client paid ${amt} into your ${P} account. ${P} settles it to your bank.` : `Paid ${amt} to ${freelancerName} through ${P}. WorkHive doesn't hold this money.`;
+        // pay up front: WorkHive holds the payment in its test account; a release is WorkHive's record
+        case 'held_by_workhive': {
+            const adv = money.rupees(m.advanceAmount || 0);
+            const rest = money.rupees(m.amount - (m.advanceAmount || 0));
+            return you
+                ? `The client paid ${amt}. Your advance of ${adv} is released to you, and WorkHive holds the other ${rest} until the client approves your work, or for 7 days after you send it.`
+                : `Paid ${amt}. ${freelancerName}'s advance of ${adv} is released, and WorkHive holds the other ${rest} until you approve the work. If you don't answer within 7 days of delivery, it's released automatically.`;
+        }
+        case 'released_by_workhive': {
+            const how = m.releasedBy === 'auto' ? ' automatically, 7 days after delivery' : '';
+            return you
+                ? `All ${amt} is released to you${how}. Bank payouts aren't connected yet, so it stays recorded on WorkHive.`
+                : m.releasedBy === 'auto'
+                    ? `All ${amt} was released to ${freelancerName} automatically: there was no answer within 7 days of delivery.`
+                    : `Approved. All ${amt} is released to ${freelancerName}.`;
+        }
         case 'collected':
             return you
                 ? `The client paid ${amt} through ${P}. Payouts to freelancers aren't connected, so nothing is sent to your bank.`
@@ -47,6 +63,7 @@ const moneyWordsRaw = ({ m, payment, provider, side, freelancerName = 'the freel
         case 'refunded':
             return `${P} refunded ${amt} to the client's original payment method.`;
         case 'partially_refunded':
+            if (m.advanceAmount) return `Called off. ${P} refunded ${money.rupees(m.refundedAmount || 0)} to the client; the ${money.rupees(m.advanceAmount)} advance stayed with ${you ? 'you' : freelancerName}.`;
             return `${P} refunded ${money.rupees(m.refundedAmount || 0)} of ${amt} to the client.`;
         case 'disputed':
             return 'Under review: a dispute is open on this milestone.';

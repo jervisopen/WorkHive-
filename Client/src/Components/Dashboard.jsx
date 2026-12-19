@@ -460,6 +460,7 @@ const Dashboard = () => {
                                                   <span>
                                                     {rupees(p.amount)}
                                                     {p.duration ? ` · ${p.duration}` : ""}
+                                                    {pay.on && pay.model === "p_collect" ? ` · ${p.advancePct || 30}% advance` : ""}
                                                   </span>
                                                   <span className={`tag ${p.status}`}>{PROPOSAL[p.status]}</span>
                                                 </div>

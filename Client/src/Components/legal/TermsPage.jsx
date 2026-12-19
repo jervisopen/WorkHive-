@@ -69,11 +69,23 @@ const TermsPage = () => {
           body: (
             <>
               <ul>
-                <li>WorkHive doesn't take, hold or pass on payment for projects started now, and charges no fee for them. The price on a project is a record of what was agreed.</li>
+                <li>WorkHive charges no fee for projects started now.</li>
                 <li>
-                  How and when the client pays the freelancer is for the two of you to agree. Agree the price, how payment will happen and who owns the work with
-                  each other in writing, for example in Messages, before work starts. WorkHive doesn't process, hold or protect those payments.
+                  <b>Hired without paying through WorkHive:</b> how and when the client pays the freelancer is for the two of you to agree. Agree the price, how
+                  payment will happen and who owns the work in writing, for example in Messages, before work starts. WorkHive doesn't process, hold or protect
+                  those payments.
                 </li>
+                <li>
+                  <b>Paid up front through WorkHive:</b> the client pays the whole price through Razorpay before work starts, and WorkHive holds it. The
+                  freelancer's advance (10 to 50%, set in their proposal) is released to them as soon as the payment is confirmed. The rest is released when the
+                  client approves the work, or automatically 7 days after the work is delivered if the client hasn't approved it or asked for changes. The final
+                  files the freelancer uploads as links open for the client once the rest is released.
+                </li>
+                <li>
+                  Before the work is delivered, the client can call the project off and get back everything except the advance. Until the rest is released, the
+                  freelancer can refund the client in full, advance included. Refunds go back through Razorpay to the original payment method.
+                </li>
+                <li>Payments run in Razorpay's test mode, and releases are recorded on WorkHive; they aren't paid out to a bank account.</li>
               </ul>
               <h3>Older projects (from before 19 Dec 2026)</h3>
               <ul>

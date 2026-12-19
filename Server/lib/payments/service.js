@@ -13,7 +13,7 @@ const { VendorAccount, Milestone, Payment, Refund } = require('../../model/payme
 const config = require('./config');
 const registry = require('./registry');
 const money = require('../money');
-const { callProvider, audit } = require('./records');
+const { callProvider, audit, postJournal } = require('./records');
 const { applyPaymentFact, applyRefundFact, applyVendorFact, maybeComplete, PAYABLE } = require('./apply');
 
 class Refusal extends Error {
@@ -73,6 +73,9 @@ const createOffer = async ({ client, proposalId, milestones, terms, meta }) => {
     const a = adapter();
     const p = await Proposal.findById(proposalId).lean();
     if (!p || String(p.client) !== String(client)) no(404, "That proposal doesn't exist.");
+    const upfront = config.model() === 'p_collect';
+    // pay up front: one payment for the whole price, the advance as the freelancer set it in the proposal
+    if (upfront) milestones = [{ title: (await Job.findById(p.job).select('title').lean() || {}).title || 'The work', amount: p.amount / 100, description: (terms && terms.scope) || '' }];
     if (!Array.isArray(milestones) || milestones.length < 1 || milestones.length > 10) no(422, 'Add between 1 and 10 milestones.', 'milestones');
     const max = config.maxMilestonePaise();
     const ms = milestones.map((m, i) => {
@@ -80,13 +83,16 @@ const createOffer = async ({ client, proposalId, milestones, terms, meta }) => {
         const amount = money.toPaise(m && m.amount);
         if (!title) no(422, `Give milestone ${i + 1} a title.`, 'milestones');
         if (!amount) no(422, `Enter a price for milestone ${i + 1}.`, 'milestones');
-        if (amount > max) no(422, `A milestone can be at most ${money.rupees(max)} while payments are being tested.`, 'milestones');
+        if (amount > max) no(422, upfront ? `A project paid through WorkHive can be at most ${money.rupees(max)}.` : `A milestone can be at most ${money.rupees(max)}.`, 'milestones');
         return { title, description: String((m && m.description) || '').trim().slice(0, 2000), amount };
     });
     const price = ms.reduce((n, m) => n + m.amount, 0);
     if (price !== p.amount) no(422, `The milestones add up to ${money.rupees(price)}, but the proposal is for ${money.rupees(p.amount)}.`, 'milestones');
-    const bps = config.commissionBps();
+    const bps = upfront ? 0 : config.commissionBps();
     const split = ms.map((m) => money.splitMilestone(m.amount, bps));
+    const advancePct = upfront ? Math.min(50, Math.max(10, Number(p.advancePct) || 30)) : undefined;
+    // the advance in whole rupees, so neither part has paise in it
+    if (upfront) ms[0].advanceAmount = Math.round((ms[0].amount * advancePct) / 10000) * 100;
     const t = {
         version: 'test-1', scope: String((terms && terms.scope) || '').slice(0, 4000), deliverables: String((terms && terms.deliverables) || '').slice(0, 4000),
         revisionsAllowed: Math.max(0, Math.min(10, Number((terms && terms.revisionsAllowed) || 1) | 0)),
@@ -104,6 +110,7 @@ const createOffer = async ({ client, proposalId, milestones, terms, meta }) => {
         c = await Contract.create({
             job: job._id, proposal: p._id, client: p.client, freelancer: p.freelancer, title: job.title,
             amount: price, fee: 0, status: 'offered', flow: 'managed', paymentMode: config.model(), provider: a.id, providerMode: config.moneyMode(),
+            plan: upfront ? 'upfront' : 'milestones', advancePct,
             terms: t, feeSchedule: fee,
             totals: { price, commission: split.reduce((n, s) => n + s.commission, 0), freelancerGross: split.reduce((n, s) => n + s.freelancerShare, 0) },
             acceptance: { client: { at: new Date(), ip: meta.ip, ua: meta.ua, termsHash: t.hash } },
@@ -261,17 +268,20 @@ const work = async (m, from, set, actor, action, extra = {}) => {
     await audit({ actor, action, target: { type: 'milestone', id: String(m._id) }, before: { workStatus: m.workStatus }, after: set });
 };
 
-const PAID = ['paid_to_freelancer', 'held_by_provider', 'collected'];
+const PAID = ['paid_to_freelancer', 'held_by_provider', 'collected', 'held_by_workhive'];
 
 const startWork = ({ c, m, userId }) => work(m, ['not_started'], { workStatus: 'in_progress' }, userActor(userId, 'freelancer'), 'milestone.started',
     c.terms.startRule === 'fund_then_work' ? { filter: { moneyStatus: { $in: PAID } }, why: "Don't start yet: the client hasn't paid this milestone." } : {});
 
 // links are already checked (lib/links.js); a delivery needs a link or a note
-const submitWork = ({ m, userId, note, links }) => {
+// Pay up front: the final files are required and stay hidden from the client until the rest is released.
+const submitWork = ({ c, m, userId, note, links, finalLinks }) => {
     const text = String(note || '').trim().slice(0, 4000);
-    if (!text && !(links && links.length)) no(422, 'Add a link to the work, or a note saying where to find it.', 'empty');
+    const upfront = c && c.plan === 'upfront';
+    if (upfront && !(finalLinks && finalLinks.length)) no(422, 'Add at least one link to the final files. The client gets them once the payment is released to you.', 'final_links');
+    if (!text && !(links && links.length) && !(finalLinks && finalLinks.length)) no(422, 'Add a link to the work, or a note saying where to find it.', 'empty');
     return work(m, ['in_progress', 'changes_requested'], { workStatus: 'submitted' }, userActor(userId, 'freelancer'), 'milestone.submitted',
-        { push: { submissions: { at: new Date(), note: text, ...(links && links.length ? { links } : {}) } } });
+        { push: { submissions: { at: new Date(), note: text, ...(links && links.length ? { links } : {}), ...(upfront && finalLinks && finalLinks.length ? { finalLinks } : {}) } } });
 };
 
 const askChanges = ({ m, userId, note }) => work(m, ['submitted'], { workStatus: 'changes_requested' }, userActor(userId, 'client'), 'milestone.changes_requested',
@@ -280,6 +290,7 @@ const askChanges = ({ m, userId, note }) => work(m, ['submitted'], { workStatus:
 // The client approves the work. In the hold model that asks the provider to release the share;
 // the milestone only reads "released" once the provider confirms it.
 const approve = async ({ c, m, userId }) => {
+    if (c.plan === 'upfront') return releaseUpfront({ c, m, actor: userActor(userId, 'client'), by: 'client' });
     await work(m, ['submitted'], { workStatus: 'approved', approvedAt: new Date() }, userActor(userId, 'client'), 'milestone.approved', { filter: { moneyStatus: { $in: [...PAID, 'released', 'settled'] } }, why: 'Only submitted work on a paid milestone can be approved.' });
     if (c.paymentMode === 'd_split_hold') await requestRelease({ m: await Milestone.findById(m._id).lean(), actor: userActor(userId, 'client') });
     await maybeComplete(c._id);
@@ -302,10 +313,63 @@ const requestRelease = async ({ m, actor }) => {
     await resyncPayment(await Payment.findById(pay._id).lean(), 'release');
 };
 
+// ------------------------------------------------------------------ pay up front: releases
+const AUTO_RELEASE_DAYS = 7;
+const DAY_MS = 24 * 3600 * 1000;
+// when the rest is released without the client: AUTO_RELEASE_DAYS after the latest delivery
+const autoReleaseAt = (m) => {
+    if (m.workStatus !== 'submitted' || m.moneyStatus !== 'held_by_workhive') return null;
+    const last = m.submissions && m.submissions[m.submissions.length - 1];
+    return last ? new Date(new Date(last.at).getTime() + AUTO_RELEASE_DAYS * DAY_MS) : null;
+};
+
+// The client approves (or the time runs out): the work is approved, the rest of the payment is
+// released to the freelancer, and the final files open for the client. All in one database step.
+const releaseUpfront = async ({ c, m, actor, by }) => {
+    const now = new Date();
+    const r = await Milestone.updateOne(
+        { _id: m._id, workStatus: 'submitted', moneyStatus: 'held_by_workhive' },
+        { $set: { workStatus: 'approved', approvedAt: now, moneyStatus: 'released_by_workhive', finalReleasedAt: now, releasedBy: by }, $inc: { version: 1 } },
+    );
+    if (!r.modifiedCount) no(409, 'Only delivered work on a paid project can be approved. Refresh the page.', 'work_state');
+    const rest = m.amount - (m.advanceAmount || 0) - (m.refundedAmount || 0);
+    if (rest > 0) {
+        const pay = await Payment.findById(m.activePayment).lean();
+        await postJournal({
+            journalId: `release_final:${m._id}`, source: { type: 'final_release', id: String(m._id) }, mode: pay.mode, provider: pay.provider, providerRef: pay.providerPaymentId,
+            contract: c._id, milestone: m._id, memo: by === 'auto' ? `Released automatically ${AUTO_RELEASE_DAYS} days after delivery` : 'Released on the client\'s approval',
+            legs: [{ account: `workhive_test_collections:${pay.provider}`, debit: rest }, { account: `released_to_freelancer:${c.freelancer}`, credit: rest }],
+        });
+    }
+    await audit({ actor, action: 'milestone.released', target: { type: 'milestone', id: String(m._id) }, after: { by, amount: rest } });
+    await Contract.updateOne({ _id: c._id }, { $push: { events: { by: by === 'auto' ? 'system' : 'client', type: 'released', note: by === 'auto' ? `Payment released automatically, ${AUTO_RELEASE_DAYS} days after the work was sent` : 'Work approved and payment released' } } });
+    await maybeComplete(c._id);
+};
+
+// run whenever a project is looked at: releases anything whose time ran out
+const autoReleaseDue = async (c) => {
+    if (c.plan !== 'upfront' || c.status !== 'active') return false;
+    let done = false;
+    for (const m of await Milestone.find({ contract: c._id, workStatus: 'submitted', moneyStatus: 'held_by_workhive' }).lean()) {
+        const at = autoReleaseAt(m);
+        if (at && at <= new Date()) {
+            try { await releaseUpfront({ c, m, actor: { type: 'system', id: 'auto_release' }, by: 'auto' }); done = true; } catch (err) { if (!err.refusal) throw err; }
+        }
+    }
+    return done;
+};
+
 // ------------------------------------------------------------------ refunds
 // Full refund of a paid milestone (rules in canRefund). The milestone reads "refund pending" until
 // the provider says the refund was processed; only then "refunded".
 const canRefund = (c, m, role) => {
+    if (c.plan === 'upfront') {
+        if (m.moneyStatus !== 'held_by_workhive') return 'Only a payment WorkHive is still holding can be refunded.';
+        // the client can call it off before anything is delivered and gets back all but the advance;
+        // the freelancer can hand everything back, advance included, until the rest is released
+        if (role === 'client' && m.workStatus !== 'in_progress') return 'The work has been delivered, so approve it or ask for changes. Talk to the freelancer if something is wrong.';
+        return null;
+    }
     if (c.paymentMode === 'd_split_hold') {
         if (m.moneyStatus !== 'held_by_provider') return 'Only a payment the provider is still holding can be refunded here.';
         if (role === 'client' && !['not_started', 'in_progress'].includes(m.workStatus)) return 'The work has been submitted, so only the freelancer can refund you now. Talk to them, or contact us.';
@@ -327,7 +391,9 @@ const refundMilestone = async ({ c, m, userId, role, reason }) => {
     const why = canRefund(c, m, role);
     if (why) no(409, why, 'not_refundable');
     const pay = await Payment.findById(m.activePayment).lean();
-    const parts = money.splitRefund(m.amount - (m.refundedAmount || 0), m);
+    const owed = c.plan === 'upfront' && role === 'client' ? m.amount - (m.advanceAmount || 0) - (m.refundedAmount || 0) : m.amount - (m.refundedAmount || 0);
+    if (!(owed > 0)) no(409, 'There is nothing left to refund.', 'not_refundable');
+    const parts = money.splitRefund(owed, m);
     const r = await Milestone.updateOne({ _id: m._id, moneyStatus: m.moneyStatus, version: m.version }, { $set: { moneyStatus: 'refund_pending', moneyBefore: m.moneyStatus }, $inc: { version: 1 } });
     if (!r.modifiedCount) no(409, 'This milestone just changed. Refresh the page.', 'busy');
     const n = (await Refund.countDocuments({ milestone: m._id })) + 1;
@@ -380,6 +446,6 @@ const processEvent = async (a, ev) => {
 };
 
 module.exports = {
-    Refusal, setUpVendor, syncVendor, vendorFor, createOffer, acceptOffer, endOffer, startPayment, confirmReturn,
+    Refusal, setUpVendor, syncVendor, vendorFor, createOffer, acceptOffer, endOffer, startPayment, confirmReturn, autoReleaseAt, autoReleaseDue, AUTO_RELEASE_DAYS,
     resyncPayment, resyncRefund, startWork, submitWork, askChanges, approve, requestRelease, refundMilestone, canRefund, processEvent,
 };

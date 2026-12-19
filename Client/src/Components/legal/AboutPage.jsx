@@ -35,8 +35,9 @@ const AboutPage = () => (
             <li>A client posts a job on the board.</li>
             <li>Freelancers send proposals with their price and timeline. Both sides can message each other.</li>
             <li>
-              The client accepts one proposal. The project starts straight away and shows <b>In progress</b> on both dashboards. Nothing is paid through
-              WorkHive.
+              The client accepts one proposal. They can hire without paying through WorkHive, or pay the whole price up front through WorkHive: then the
+              freelancer's advance (10 to 50%, set in their proposal) is released as soon as the client pays, and the rest when the client approves the work,
+              or automatically 7 days after it's delivered.
             </li>
             <li>
               The freelancer does the work, then uses <b>Submit the work</b> on the project, with links to the work and a note. It now shows <b>Work delivered</b>.

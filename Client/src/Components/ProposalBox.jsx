@@ -17,7 +17,7 @@ const STATUS = { pending: "waiting for a reply", accepted: "accepted. You're hir
 export default function ProposalBox({ job, legacyEmail }) {
   const [me, setMe] = useState({ state: "loading" });
   const [open, setOpen] = useState(false);
-  const [form, setForm] = useState({ amount: job.price ? String(Number(job.price) || "") : "", duration: job.duration || "", coverLetter: "" });
+  const [form, setForm] = useState({ amount: job.price ? String(Number(job.price) || "") : "", duration: job.duration || "", coverLetter: "", advancePct: "30" });
   const [send, setSend] = useState({ state: "idle", error: "" });
 
   useEffect(() => {
@@ -36,7 +36,7 @@ export default function ProposalBox({ job, legacyEmail }) {
   const submit = async (e) => {
     e.preventDefault();
     setSend({ state: "sending", error: "" });
-    const r = await api("POST", `/jobs/${job._id}/proposals`, { amount: Number(form.amount), duration: form.duration, coverLetter: form.coverLetter });
+    const r = await api("POST", `/jobs/${job._id}/proposals`, { amount: Number(form.amount), duration: form.duration, coverLetter: form.coverLetter, advancePct: Number(form.advancePct) });
     if (!r.ok) return setSend({ state: "idle", error: r.error });
     setSend({ state: "done", error: "" });
     setMe((m) => ({ ...m, proposal: { status: "pending", amount: r.data.amount } }));
@@ -139,8 +139,18 @@ export default function ProposalBox({ job, legacyEmail }) {
       <div className="fl-field">
         <label htmlFor="pp-amount">Your price (₹)</label>
         <input id="pp-amount" aria-describedby="pp-amount-hint" inputMode="numeric" value={form.amount} onChange={(e) => setForm({ ...form, amount: e.target.value.replace(/[^\d]/g, "") })} placeholder="e.g. 8000" />
-        <span className="hint" id="pp-amount-hint">The price you're proposing for the whole job. If you're hired, it's the agreed price you both see on the project. No payment is taken through WorkHive.</span>
+        <span className="hint" id="pp-amount-hint">The price you're proposing for the whole job. If you're hired, it's the agreed price you both see on the project.</span>
       </div>
+      <OptionGroup
+        legend="Your advance"
+        name="pp-advance"
+        size="sm"
+        value={form.advancePct}
+        onChange={(v) => setForm({ ...form, advancePct: v })}
+        options={ADVANCES(form.amount)}
+        describedBy="pp-adv-hint"
+      />
+      <p className="hint adv-hint" id="pp-adv-hint">When you're hired with payment through WorkHive, the client pays the whole price first. This part is released to you straight away; the rest when they approve your work, or 7 days after you send it.</p>
       <OptionGroup
         legend="How long you'll take"
         name="pp-duration"
@@ -168,9 +178,23 @@ export default function ProposalBox({ job, legacyEmail }) {
   );
 }
 
+// 10-50% of the price, released to the freelancer as soon as the client pays
+const ADVANCES = (amount) =>
+  ["10", "20", "30", "40", "50"].map((p) => {
+    const n = Number(amount);
+    const part = n > 0 ? Math.round((n * Number(p)) / 100) : 0;
+    return { value: p, label: part ? `${p}% · ₹${part.toLocaleString("en-IN")}` : `${p}%` };
+  });
+
 const Box = styled.div`
   display: grid;
   gap: 14px;
+  .adv-hint {
+    margin: -6px 0 0;
+    font-size: 0.875rem;
+    line-height: 1.5;
+    color: var(--fl-ink-2);
+  }
   .note {
     margin: 0;
     line-height: 1.5;

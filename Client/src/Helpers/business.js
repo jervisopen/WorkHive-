@@ -13,4 +13,4 @@ export const BUSINESS = {
 
 export const operator = () => BUSINESS.legalName || BUSINESS.brand;
 export const placeLine = () => [BUSINESS.address, BUSINESS.city, BUSINESS.state, "India"].filter(Boolean).join(", ");
-export const UPDATED = "14 December 2026";
+export const UPDATED = "20 December 2026";
