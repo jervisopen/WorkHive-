@@ -10,6 +10,7 @@ const authenticate = require('../middleware/authenticate');
 const Contract = require('../model/contractSchema');
 const { Milestone, Payment, Refund } = require('../model/payments');
 const config = require('../lib/payments/config');
+const { deliveryLinks } = require('../lib/links');
 const registry = require('../lib/payments/registry');
 const svc = require('../lib/payments/service');
 const { moneyWords, providerName, WORK_WORDS } = require('../lib/payments/words');
@@ -180,7 +181,9 @@ router.post('/payments/milestones/:id/start', authenticate, wrap(async (req, res
 }));
 router.post('/payments/milestones/:id/submit', authenticate, wrap(async (req, res) => {
     const r = await loadMilestone(req, res, 'freelancer'); if (!r) return;
-    await svc.submitWork({ m: r.m, userId: req.userId, note: (req.body || {}).note }); await after(res, r);
+    const got = deliveryLinks((req.body || {}).links);
+    if (got.error) return fail(res, 422, got.error, { field: 'links', index: got.index });
+    await svc.submitWork({ m: r.m, userId: req.userId, note: (req.body || {}).note, links: got.links }); await after(res, r);
 }));
 router.post('/payments/milestones/:id/changes', authenticate, wrap(async (req, res) => {
     const r = await loadMilestone(req, res, 'client'); if (!r) return;

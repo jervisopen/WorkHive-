@@ -224,7 +224,9 @@ const checkLink = (text, n) => {
   return null;
 };
 
-function SubmitWork({ c, act, busy, onDone, legacy }) {
+// Also used by milestone projects: `send` posts { note, links } and resolves to the api result,
+// `who` names the client, `sending` says it's in flight, `onCancel` adds a Cancel button.
+export function SubmitWork({ c, act, busy, onDone, legacy, send, who, idKey, sending, onCancel, hintText }) {
   const pending = useContext(Pending);
   const [note, setNote] = useState("");
   const [links, setLinks] = useState([{ url: "", label: "" }]);
@@ -232,8 +234,8 @@ function SubmitWork({ c, act, busy, onDone, legacy }) {
   const [badLink, setBadLink] = useState(-1);
   const noteRef = useRef(null);
   const linkRefs = useRef([]);
-  const id = `sub-${c._id}`;
-  const client = nameOf(c.client);
+  const id = `sub-${idKey || c._id}`;
+  const client = who || nameOf(c.client);
   const setLink = (i, key, value) => {
     setLinks((ls) => ls.map((l, j) => (j === i ? { ...l, [key]: value } : l)));
     if (error) {
@@ -267,8 +269,8 @@ function SubmitWork({ c, act, busy, onDone, legacy }) {
     if (!filled.length && !text) return showError(`Add a link to the work, or a note telling ${client} where to find it.`, 0);
     setError("");
     setBadLink(-1);
-    const r = await act.post(c, "submit", { note: text, links: filled });
-    if (r && r.ok) onDone();
+    const r = send ? await send({ note: text, links: filled }) : await act.post(c, "submit", { note: text, links: filled });
+    if (r && r.ok) onDone && onDone();
     else if (r && r.data && r.data.field === "links") showError(r.data.error || "Check the links.", typeof r.data.index === "number" ? r.data.index : 0);
   };
   return (
@@ -338,7 +340,7 @@ function SubmitWork({ c, act, busy, onDone, legacy }) {
           aria-describedby={`${id}-hint`}
         />
         <span className="hint" id={`${id}-hint`}>
-          {legacy ? `${client} opens the links, then releases the payment.` : `${client} opens the links, then marks the project complete or asks for changes.`}
+          {hintText || (legacy ? `${client} opens the links, then releases the payment.` : `${client} opens the links, then marks the project complete or asks for changes.`)}
         </span>
       </div>
       {error && badLink < 0 && (
@@ -347,9 +349,14 @@ function SubmitWork({ c, act, busy, onDone, legacy }) {
         </p>
       )}
       <div className="row">
-        <ActionButton type="submit" disabled={busy} busy={pending === `${c._id}:submit`} busyLabel="Submitting your work">
+        <ActionButton type="submit" disabled={busy} busy={sending !== undefined ? sending : pending === `${c._id}:submit`} busyLabel="Submitting your work">
           <FiPackage aria-hidden /> Submit the work
         </ActionButton>
+        {onCancel && (
+          <button type="button" className="fl-btn fl-btn-line" onClick={onCancel}>
+            Cancel
+          </button>
+        )}
       </div>
     </form>
   );

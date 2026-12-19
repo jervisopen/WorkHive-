@@ -266,8 +266,13 @@ const PAID = ['paid_to_freelancer', 'held_by_provider', 'collected'];
 const startWork = ({ c, m, userId }) => work(m, ['not_started'], { workStatus: 'in_progress' }, userActor(userId, 'freelancer'), 'milestone.started',
     c.terms.startRule === 'fund_then_work' ? { filter: { moneyStatus: { $in: PAID } }, why: "Don't start yet: the client hasn't paid this milestone." } : {});
 
-const submitWork = ({ m, userId, note }) => work(m, ['in_progress', 'changes_requested'], { workStatus: 'submitted' }, userActor(userId, 'freelancer'), 'milestone.submitted',
-    { push: { submissions: { at: new Date(), note: String(note || '').slice(0, 4000) } } });
+// links are already checked (lib/links.js); a delivery needs a link or a note
+const submitWork = ({ m, userId, note, links }) => {
+    const text = String(note || '').trim().slice(0, 4000);
+    if (!text && !(links && links.length)) no(422, 'Add a link to the work, or a note saying where to find it.', 'empty');
+    return work(m, ['in_progress', 'changes_requested'], { workStatus: 'submitted' }, userActor(userId, 'freelancer'), 'milestone.submitted',
+        { push: { submissions: { at: new Date(), note: text, ...(links && links.length ? { links } : {}) } } });
+};
 
 const askChanges = ({ m, userId, note }) => work(m, ['submitted'], { workStatus: 'changes_requested' }, userActor(userId, 'client'), 'milestone.changes_requested',
     { push: { changeRequests: { at: new Date(), note: String(note || '').slice(0, 4000) } } });

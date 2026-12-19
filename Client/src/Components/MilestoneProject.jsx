@@ -10,7 +10,7 @@ import { FiCheck, FiClock, FiPackage, FiRefreshCw, FiRotateCcw } from "react-ico
 import { api, rupees } from "../Helpers/api";
 import ActionButton from "./ActionButton";
 import MessageButton from "./MessageButton";
-import { Confirm, On, nameOf } from "./ProjectCard";
+import { Confirm, On, nameOf, SubmitWork, DeliveryLinks } from "./ProjectCard";
 
 // Razorpay's checkout script, loaded once, only when someone pays
 const loadScript = (src) =>
@@ -81,7 +81,8 @@ export default function MilestoneProject({ c: listed, side, pay, onChanged }) {
     if (r.ok && r.data && r.data.milestones) setV(r.data);
     if (r.ok && r.okText) okText = r.okText;
     else if (r.ok || r.status === 409) await load();
-    if (!r.ok) setMsg({ tone: "bad", text: r.error });
+    // a bad link is shown next to the link itself, not again at the top
+    if (!r.ok && !(r.data && r.data.field === "links")) setMsg({ tone: "bad", text: r.error });
     else if (okText) setMsg({ tone: "ok", text: cap(typeof okText === "function" ? okText(r) : okText) });
     if (r.ok && onChanged) onChanged();
     requestAnimationFrame(() => nextRef.current && nextRef.current.focus());
@@ -514,6 +515,7 @@ function Milestone({ m, v, side, otherName, flName, P, busy, act, post, openChec
           <p className="c-head">
             <FiPackage aria-hidden /> {side === "freelancer" ? "You" : otherName} sent the work on <On d={lastSub.at} />
           </p>
+          <DeliveryLinks links={lastSub.links} />
           {lastSub.note && <p className="quote">“{lastSub.note}”</p>}
         </div>
       )}
@@ -541,17 +543,12 @@ function Milestone({ m, v, side, otherName, flName, P, busy, act, post, openChec
             </ActionButton>
           )}
           {side === "freelancer" && ["in_progress", "changes_requested"].includes(m.workStatus) && (
-            <NoteAction
-              id={`${id}-sub`}
-              open="Submit the work"
-              icon={<FiPackage aria-hidden />}
-              label={`Note for ${otherName}`}
-              hint={`Where to find the work and what you delivered. ${otherName} then approves it or asks for changes.`}
-              send="Submit the work"
-              busy={busy === k("submit")}
-              disabled={!!busy}
-              onSend={(note) => act(k("submit"), () => post(path("submit"), { note }), `Work sent. ${otherName} can review it now.`)}
-              ink
+            <SubmitMilestone
+              m={m}
+              otherName={otherName}
+              busy={busy}
+              sending={busy === k("submit")}
+              send={(body) => act(k("submit"), () => post(path("submit"), body), `Work sent. ${otherName} can review it now.`)}
             />
           )}
           {side === "client" && m.workStatus === "submitted" && (
@@ -602,7 +599,31 @@ function Milestone({ m, v, side, otherName, flName, P, busy, act, post, openChec
   );
 }
 
-// A short note behind a button (submit the work, ask for changes).
+// "Submit the work" opens the same links-and-note form regular projects use.
+function SubmitMilestone({ m, otherName, busy, sending, send }) {
+  const [open, setOpen] = useState(false);
+  if (!open)
+    return (
+      <button type="button" className="fl-btn fl-btn-ink" onClick={() => setOpen(true)} disabled={!!busy}>
+        <FiPackage aria-hidden /> Submit the work
+      </button>
+    );
+  return (
+    <SubmitWork
+      c={{ _id: m._id }}
+      idKey={`ms-${m._id}`}
+      who={otherName}
+      busy={!!busy}
+      sending={sending}
+      send={send}
+      onDone={() => setOpen(false)}
+      onCancel={() => setOpen(false)}
+      hintText={`${otherName} opens the links, then approves this milestone or asks for changes.`}
+    />
+  );
+}
+
+// A short note behind a button (ask for changes).
 function NoteAction({ id, open: openLabel, icon, label, hint, send, onSend, busy, disabled, ink }) {
   const [open, setOpen] = useState(false);
   const [note, setNote] = useState("");

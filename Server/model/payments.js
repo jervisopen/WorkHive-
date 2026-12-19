@@ -54,7 +54,7 @@ const milestoneSchema = Schema({
     moneyStatus: { type: String, enum: MONEY, default: 'unpaid' },
     moneyBefore: String,           // the money status to go back to if a refund fails
     refundedAmount: { type: Number, default: 0 },
-    submissions: [{ _id: false, at: Date, note: String }],
+    submissions: [{ _id: false, at: Date, note: String, links: { type: [{ _id: false, url: { type: String, maxlength: 500, required: true }, label: { type: String, maxlength: 60 } }], default: undefined } }],
     changeRequests: [{ _id: false, at: Date, note: String }],
     approvedAt: Date,
     activePayment: { type: Id, ref: 'Payment' },
