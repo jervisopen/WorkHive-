@@ -5,6 +5,7 @@ const config = require('./config');
 const ADAPTERS = {
     fake: () => require('./fake'),
     razorpay: () => require('./razorpay'),   // test keys only
+    coinbase: () => require('./coinbase'),   // crypto: Coinbase's sandbox only
 };
 
 const current = () => {

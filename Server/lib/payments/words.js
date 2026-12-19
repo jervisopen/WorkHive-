@@ -4,14 +4,14 @@
 // the release; "in your bank" only with a settlement reference. Always name the provider.
 const money = require('../money');
 
-const providerName = (id) => ({ fake: 'the test provider', payu: 'PayU', cashfree: 'Cashfree', razorpay: 'Razorpay', pinelabs: 'Pine Labs' }[id] || id);
+const providerName = (id) => ({ fake: 'the test provider', payu: 'PayU', cashfree: 'Cashfree', razorpay: 'Razorpay', pinelabs: 'Pine Labs', coinbase: 'Coinbase (sandbox)' }[id] || id);
 
 // a provider name can start a sentence ('the test provider is ...'): capital letter after a full stop
 const sentences = (t) => String(t || '').replace(/(^|[.!?]\s+)([a-z])/g, (_, a, b) => a + b.toUpperCase());
 
 // side: 'client' | 'freelancer'. Returns one sentence.
 const moneyWords = (o) => sentences(moneyWordsRaw(o));
-const moneyWordsRaw = ({ m, payment, provider, side, freelancerName = 'the freelancer', startRule = 'fund_then_work' }) => {
+const moneyWordsRaw = ({ m, payment, provider, side, freelancerName = 'the freelancer', startRule = 'fund_then_work', refundAmount }) => {
     const P = providerName(provider);
     const amt = money.rupees(m.amount);
     const share = money.rupees(m.freelancerShare);
@@ -34,7 +34,13 @@ const moneyWordsRaw = ({ m, payment, provider, side, freelancerName = 'the freel
                 ? `The client paid ${amt}. Your advance of ${adv} is released to you, and WorkHive holds the other ${rest} until the client approves your work, or for 7 days after you send it.`
                 : `Paid ${amt}. ${freelancerName}'s advance of ${adv} is released, and WorkHive holds the other ${rest} until you approve the work. If you don't answer within 7 days of delivery, it's released automatically.`;
         }
+        case 'disputed': {
+            const d = m.dispute || {};
+            const who = d.openedBy === (you ? 'freelancer' : 'client') ? 'You' : you ? 'The client' : freelancerName;
+            return `${who} opened a dispute. WorkHive is holding the ${money.rupees(m.amount - (m.advanceAmount || 0) - (m.refundedAmount || 0))} that wasn't released, and the final files stay locked, until you agree a split or WorkHive decides.`;
+        }
         case 'released_by_workhive': {
+            if (m.releasedBy === 'dispute') return you ? `The dispute ended with the rest, ${money.rupees(m.amount - (m.advanceAmount || 0))}, released to you. Bank payouts aren't connected yet, so it stays recorded on WorkHive.` : `The dispute ended with the rest released to ${freelancerName}.`;
             const how = m.releasedBy === 'auto' ? ' automatically, 7 days after delivery' : '';
             return you
                 ? `All ${amt} is released to you${how}. Bank payouts aren't connected yet, so it stays recorded on WorkHive.`
@@ -59,14 +65,17 @@ const moneyWordsRaw = ({ m, payment, provider, side, freelancerName = 'the freel
             return you ? `${share} reached your bank account${on}${ref}.` : `Settled to ${freelancerName}'s bank account${on}.`;
         }
         case 'refund_pending':
-            return `A refund of ${amt} to the client is in progress at ${P}. Banks usually take 5 to 7 working days once it's processed.`;
+            return `A refund of ${money.rupees(refundAmount || m.amount)} to the client is in progress at ${P}. Banks usually take 5 to 7 working days once it's processed.`;
         case 'refunded':
-            return `${P} refunded ${amt} to the client's original payment method.`;
+            return `${P} refunded ${amt} to the client's ${provider === 'coinbase' ? 'test wallet' : 'original payment method'}.`;
         case 'partially_refunded':
+            if (m.dispute && m.dispute.outcome) {
+                const o = m.dispute.outcome;
+                const how = o.by === 'admin' ? 'WorkHive decided the dispute' : 'The dispute was settled by agreement';
+                return `${how}: ${money.rupees(o.toFreelancer)} released to ${you ? 'you' : freelancerName}, ${money.rupees(o.toClient)} refunded to the client by ${P}${o.toFreelancer > 0 ? '' : '. The advance stayed with ' + (you ? 'you' : freelancerName)}.`;
+            }
             if (m.advanceAmount) return `Called off. ${P} refunded ${money.rupees(m.refundedAmount || 0)} to the client; the ${money.rupees(m.advanceAmount)} advance stayed with ${you ? 'you' : freelancerName}.`;
             return `${P} refunded ${money.rupees(m.refundedAmount || 0)} of ${amt} to the client.`;
-        case 'disputed':
-            return 'Under review: a dispute is open on this milestone.';
         default:
             return '';
     }

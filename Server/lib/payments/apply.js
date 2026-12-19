@@ -186,7 +186,17 @@ const applyRefundFact = async (fact, { by = 'provider_fact' } = {}) => {
             const full = m.refundedAmount >= m.amount;
             await setMilestone(m, ['refund_pending'], { moneyStatus: full ? 'refunded' : 'partially_refunded' }, session);
             const ct = await Contract.findById(refund.contract).select('plan freelancer').session(session || null).lean();
-            if (ct && ct.plan === 'upfront') {
+            const split = ct && ct.plan === 'upfront' && m.dispute && m.dispute.outcome && m.dispute.outcome.toFreelancer > 0;
+            if (split) {
+                // a dispute split: the client's part is back, so the freelancer's part is released and the final files open
+                const now = new Date();
+                await Milestone.updateOne({ _id: m._id }, { $set: { workStatus: 'approved', approvedAt: now, finalReleasedAt: now, releasedBy: 'dispute', filesOpen: true } }, opt);
+                await postJournal({
+                    journalId: `dispute_release:${m._id}`, source: { type: 'dispute_release', id: String(m._id) }, mode: refund.mode, provider: refund.provider, providerRef: fact.id,
+                    contract: refund.contract, milestone: refund.milestone, memo: 'Dispute split: the freelancer\'s part released',
+                    legs: [{ account: acct.collected(payment), debit: m.dispute.outcome.toFreelancer }, { account: `released_to_freelancer:${ct.freelancer}`, credit: m.dispute.outcome.toFreelancer }],
+                }, session);
+            } else if (ct && ct.plan === 'upfront') {
                 // the project is called off; a full refund (by the freelancer) takes back the advance too
                 await Milestone.updateOne({ _id: m._id, workStatus: { $in: ['not_started', 'in_progress', 'submitted', 'changes_requested'] } }, { $set: { workStatus: 'cancelled' } }, opt);
                 if (full && m.advanceReleasedAt && m.advanceAmount > 0) {
@@ -214,7 +224,9 @@ const applyRefundFact = async (fact, { by = 'provider_fact' } = {}) => {
             if (!r.modifiedCount) return;
             applied.push('refund.failed');
             const m = await Milestone.findById(refund.milestone).session(session || null).lean();
-            await setMilestone(m, ['refund_pending'], { moneyStatus: m.moneyBefore || 'held_by_provider' }, session);
+            // a dispute's refund that failed: the dispute is open again, money still frozen
+            const reopen = m.moneyBefore === 'disputed' ? { 'dispute.status': 'open', 'dispute.outcome': null } : {};
+            await setMilestone(m, ['refund_pending'], { moneyStatus: m.moneyBefore || 'held_by_provider', ...reopen }, session);
             await audit({ actor: PROVIDER, action: 'refund.failed', target: { type: 'refund', id: String(refund._id) }, after: { reason: fact.failureReason, by } }, session);
             console.log('payments: a refund failed and needs a person to look at it', String(refund._id));
         }
@@ -240,7 +252,7 @@ const applyVendorFact = async (vendorAccount, fact) => {
 
 // --------------------------------------------------------------- finishing a contract
 // Complete once every milestone is approved (or cancelled) and its money is in a final state.
-const FINAL = { d_split_hold: ['settled', 'refunded', 'unpaid'], f1_direct: ['paid_to_freelancer', 'settled', 'refunded', 'unpaid'], p_collect: ['collected', 'released_by_workhive', 'refunded', 'unpaid'] };
+const FINAL = { d_split_hold: ['settled', 'refunded', 'unpaid'], f1_direct: ['paid_to_freelancer', 'settled', 'refunded', 'unpaid'], p_collect: ['collected', 'released_by_workhive', 'partially_refunded', 'refunded', 'unpaid'] };
 const maybeComplete = async (contractId) => {
     const c = await Contract.findById(contractId).select('status paymentMode').lean();
     if (!c || c.status !== 'active') return false;

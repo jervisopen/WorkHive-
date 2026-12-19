@@ -157,7 +157,8 @@ userSchema.methods.generateAuthToken = async function () {
 userSchema.methods.toPublic = function () {
     const { _id, name, firstName, lastName, email, phone, role, special, payout, createdAt, emailVerified } = this;
     const profile = this.profile && this.profile.toObject ? this.profile.toObject() : this.profile || {};
-    return { _id, name, firstName, lastName, email, phone, role: role || null, special, createdAt, profile, emailVerified: emailVerified === true,
+    const admin = require('../lib/admin').isAdmin(this);
+    return { _id, name, firstName, lastName, email, phone, role: role || null, special, createdAt, profile, emailVerified: emailVerified === true, ...(admin ? { admin: true } : {}),
         payout: payout && payout.accountId ? { status: payout.status, bankLast4: payout.bankLast4 } : null };
 };
 

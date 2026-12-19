@@ -13,6 +13,13 @@ const toPaise = (rupees) => {
     return Number.isSafeInteger(p) && p > 0 && p <= MAX_PAISE ? p : null;
 };
 
+// an amount in rupees where 0 is allowed; null if it isn't one (an empty box is not ₹0)
+const rupeesOrZero = (v) => {
+    const raw = String(v == null ? '' : v).replace(/[,\s₹]/g, '');
+    if (/^0+(\.0{1,2})?$/.test(raw)) return 0;
+    return toPaise(raw);
+};
+
 const isPaise = (n) => Number.isSafeInteger(n) && n >= 0 && n <= MAX_PAISE;
 
 // basis points: 1000 bps = 10%. Rounded half up to the nearest paisa.
@@ -38,4 +45,4 @@ const splitRefund = (refundAmount, { amount, commission }) => {
 
 const rupees = (p) => `₹${(p / 100).toLocaleString('en-IN', { minimumFractionDigits: p % 100 ? 2 : 0, maximumFractionDigits: 2 })}`;
 
-module.exports = { MAX_PAISE, toPaise, isPaise, bpsOf, splitMilestone, splitRefund, rupees };
+module.exports = { MAX_PAISE, toPaise, rupeesOrZero, isPaise, bpsOf, splitMilestone, splitRefund, rupees };

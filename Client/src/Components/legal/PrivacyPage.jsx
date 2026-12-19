@@ -76,6 +76,11 @@ const PrivacyPage = () => {
               <li>To run your account and keep it secure.</li>
               <li>To show your profile, jobs and proposals to the people you're working with.</li>
               <li>To deliver messages and show who has read them.</li>
+              <li>For projects paid through WorkHive: to take, hold, release and refund their payments, and to keep their records.</li>
+              <li>
+                To decide a dispute on a project paid up front: WorkHive's admin reads the project's delivery (the final files included), the dispute, the offers
+                and the two people's messages about that job.
+              </li>
               <li>For older projects that took a payment: to finish releasing or refunding their payments, and to keep their records.</li>
               <li>To send account emails, such as your confirmation code. We don't send marketing emails.</li>
               <li>To look into reports of spam, scams or abuse.</li>
@@ -93,7 +98,7 @@ const PrivacyPage = () => {
               </p>
               <p>
                 <b>Your email address and phone number are never shown</b> on your profile, in job listings or in Find freelancers. Messages are visible only to the
-                two people in the conversation.
+                two people in the conversation, and to WorkHive's admin when one of them opens a dispute on the project they're about.
               </p>
             </>
           ),
@@ -106,7 +111,12 @@ const PrivacyPage = () => {
               <p>We don't sell your data or use advertising trackers. We use these services to run the site, and each gets only what its job needs:</p>
               <ul>
                 <li>
-                  <b>Razorpay</b>: payments, refunds and payouts on older projects that took a payment.
+                  <b>Razorpay</b>: card, UPI and net banking payments and refunds on projects paid up front (in test mode), and payments, refunds and
+                  payouts on older projects that took a payment.
+                </li>
+                <li>
+                  <b>Coinbase (its developer sandbox)</b>: crypto payments and refunds on projects paid up front, in test mode. It gets the amount and a
+                  WorkHive reference for the invoice, never your name, email or other details.
                 </li>
                 <li>
                   <b>MongoDB Atlas</b>: stores the site's database.

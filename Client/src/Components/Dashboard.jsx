@@ -340,6 +340,13 @@ const Dashboard = () => {
         />
         <Pending.Provider value={pending}>
           <Board className="fl-wrap">
+            {data && data.me.admin && (
+              <p className="admin-link">
+                <Link to="/admin" className="fl-btn fl-btn-line">
+                  <FiAlertCircle aria-hidden /> Admin: disputes
+                </Link>
+              </p>
+            )}
             {state === "loading" && (
               <div aria-busy="true" aria-label="Loading your dashboard">
                 <span className="fl-sk" style={{ width: "50%", marginBottom: 16 }} />
@@ -714,6 +721,9 @@ function Glance({ who }) {
 const Board = styled.div`
   padding-top: 8px;
   padding-bottom: 32px;
+  .admin-link {
+    margin: 0 0 12px;
+  }
 
   .tabs {
     display: flex;

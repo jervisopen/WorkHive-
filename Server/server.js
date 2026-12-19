@@ -31,7 +31,8 @@ app.use(require('./router/market'));
 app.use(require('./router/people'));
 app.use(require('./router/messages'));
 app.use(require('./router/account'));
-app.use(require('./router/payments'));   // milestone payments: off unless PAYMENTS_MODE is set
+app.use(require('./router/payments'));
+app.use(require('./router/admin'));      // disputes: only accounts in ADMIN_EMAILS   // milestone payments: off unless PAYMENTS_MODE is set
 
 
 // Is the server set up? Safe to open in a browser: it shows only yes/no answers, never secrets.

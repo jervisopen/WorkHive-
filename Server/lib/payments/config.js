@@ -48,4 +48,9 @@ const intEnv = (name, def, min, max) => {
 const commissionBps = () => intEnv('PAYMENTS_COMMISSION_BPS', 1000, 0, 5000);
 const maxMilestonePaise = () => intEnv('PAYMENTS_MAX_MILESTONE', 25000, 1, 10000000) * 100;
 
-module.exports = { mode, on, provider, moneyMode, model, needsVendor, commissionBps, maxMilestonePaise, isProductionDeploy };
+// Crypto through Coinbase's sandbox: a second way to pay on projects paid up front. On when the
+// CDP sandbox key and account are set (lib/payments/coinbase.js), unless PAYMENTS_CRYPTO=off.
+const cryptoOn = () => on() && model() === 'p_collect' && String(process.env.PAYMENTS_CRYPTO || '').trim().toLowerCase() !== 'off'
+    && Boolean(process.env.CDP_API_KEY_ID && process.env.CDP_API_KEY_SECRET && process.env.CDP_ACCOUNT_ID);
+
+module.exports = { mode, on, provider, cryptoOn, moneyMode, model, needsVendor, commissionBps, maxMilestonePaise, isProductionDeploy };

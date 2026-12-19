@@ -10,6 +10,7 @@ const authenticate = require('../middleware/authenticate');
 const Contract = require('../model/contractSchema');
 const { Milestone, Payment, Refund } = require('../model/payments');
 const config = require('../lib/payments/config');
+const money = require('../lib/money');
 const { deliveryLinks } = require('../lib/links');
 const registry = require('../lib/payments/registry');
 const svc = require('../lib/payments/service');
@@ -27,7 +28,7 @@ const wrap = (fn) => (req, res) => Promise.resolve(fn(req, res)).catch((err) => 
         if (err.problems) return fail(res, 422, err.message, { problems: err.problems });
         if (err.status === 409) return fail(res, 409, err.message);
         // the provider turned the request down (a bad bank detail, say): say what it said
-        if (err.status >= 400 && err.status < 500 && err.status !== 401 && err.status !== 429) return fail(res, 422, `${providerName(config.provider())} didn't accept this: ${String(err.message).slice(0, 200)}`);
+        if (err.status >= 400 && err.status < 500 && err.status !== 401 && err.status !== 429) return fail(res, 422, `${providerName(['fake', 'razorpay', 'coinbase'].includes(err.provider) ? err.provider : config.provider())} didn't accept this: ${String(err.message).replace(/^Coinbase: /, '').slice(0, 200)}`);
         return fail(res, 502, "The payment provider didn't answer properly. Nothing was changed; try again in a minute.");
     }
     console.log('payments error', req.method, req.path, err && err.message);
@@ -49,7 +50,7 @@ const limit = (req, res, next) => {
 // ------------------------------------------------------------------ is it on? (always answers)
 router.get('/payments/status', (req, res) => {
     if (!config.on()) return res.json({ on: false });
-    res.json({ on: true, mode: config.mode(), provider: config.provider(), providerName: providerName(config.provider()), model: config.model(), commissionBps: config.commissionBps(), maxMilestone: config.maxMilestonePaise(), testMoney: config.mode() === 'fake' });
+    res.json({ on: true, mode: config.mode(), provider: config.provider(), providerName: providerName(config.provider()), model: config.model(), crypto: config.cryptoOn() ? Object.entries(require('../lib/payments/coinbase').COINS).map(([id, x]) => ({ id, name: x.name, network: x.network, rate: x.rate })) : null, commissionBps: config.commissionBps(), maxMilestone: config.maxMilestonePaise(), testMoney: config.mode() === 'fake' });
 });
 
 router.use('/payments', (req, res, next) => (config.on() ? next() : fail(res, 404, 'Payments are switched off.', { code: 'payments_off' })));
@@ -81,6 +82,7 @@ const publicPayment = (p) => ({
     _id: p._id, milestone: p.milestone, attempt: p.attempt, provider: p.provider, mode: p.mode, amount: p.amount, status: p.status, method: p.method || null,
     providerOrderId: p.providerOrderId || null, providerPaymentId: p.providerPaymentId || null, fee: p.fee == null ? null : p.fee, tax: p.tax == null ? null : p.tax,
     capturedAt: p.capturedAt || null, failureReason: p.failureReason || null,
+    ...(p.provider === 'coinbase' && p.checkout ? { crypto: { coin: p.checkout.coin, coinName: p.checkout.coinName, coinAmount: p.checkout.coinAmount, network: p.checkout.network, address: p.checkout.address } } : {}),
     split: p.splits && p.splits[0] ? { amount: p.splits[0].amount, state: p.splits[0].state, releasedAt: p.splits[0].releasedAt || null, settledAt: p.splits[0].settledAt || null, utr: p.splits[0].utr || null } : null,
     createdAt: p.createdAt,
 });
@@ -103,19 +105,29 @@ const contractView = async (c, role) => {
         freelancerPaymentsReady: !config.needsVendor(c.paymentMode) || Boolean(vendor && vendor.status === 'active'),
         milestones: ms.map((m) => {
             const payment = m.activePayment ? pays.find((p) => String(p._id) === String(m.activePayment)) : null;
+            // the checkout this milestone is paid (or being paid) through: Razorpay or the crypto test checkout
+            const latest = payment || pays.filter((p) => String(p.milestone) === String(m._id)).sort((x, y) => y.attempt - x.attempt)[0];
+            const via = (latest && latest.provider) || c.provider;
             return {
                 _id: m._id, seq: m.seq, title: m.title, description: m.description, amount: m.amount, commission: m.commission, freelancerShare: m.freelancerShare,
                 workStatus: m.workStatus, work: WORK_WORDS[m.workStatus], moneyStatus: m.moneyStatus, refundedAmount: m.refundedAmount || 0,
-                money: moneyWords({ m, payment, provider: c.provider, side: role, freelancerName: flName, startRule: c.terms && c.terms.startRule }),
+                via, viaName: providerName(via),
+                money: moneyWords({ m, payment, provider: via, side: role, freelancerName: flName, startRule: c.terms && c.terms.startRule,
+                    refundAmount: (refunds.filter((x) => String(x.milestone) === String(m._id) && ['requested', 'submitted'].includes(x.status)).slice(-1)[0] || {}).amount }),
                 // final files reach the client only once the payment is released to the freelancer
                 submissions: (m.submissions || []).map((s) => {
-                    const open = role === 'freelancer' || m.moneyStatus === 'released_by_workhive';
+                    const open = role === 'freelancer' || m.filesOpen === true || m.moneyStatus === 'released_by_workhive';
                     const { finalLinks, ...rest } = s;
                     return { ...rest, finalLinks: open ? finalLinks : undefined, finalLinksLocked: !open && finalLinks ? finalLinks.length : 0 };
                 }),
                 changeRequests: m.changeRequests, approvedAt: m.approvedAt || null,
                 advanceAmount: m.advanceAmount || 0, advanceReleasedAt: m.advanceReleasedAt || null, finalReleasedAt: m.finalReleasedAt || null, releasedBy: m.releasedBy || null,
                 autoReleaseAt: svc.autoReleaseAt(m),
+                held: c.plan === 'upfront' ? svc.heldOf(m) : null,
+                dispute: m.dispute && m.dispute.status ? {
+                    status: m.dispute.status, openedBy: m.dispute.openedBy, reason: m.dispute.reason, openedAt: m.dispute.openedAt, decideAfter: m.dispute.decideAfter,
+                    offers: m.dispute.offers || [], outcome: m.dispute.outcome && m.dispute.outcome.at ? m.dispute.outcome : null,
+                } : null,
                 canRefund: !svc.canRefund(c, m, role),
             };
         }),
@@ -171,7 +183,14 @@ const after = async (res, r) => res.json(await contractView(await Contract.findB
 
 router.post('/payments/milestones/:id/pay', authenticate, limit, wrap(async (req, res) => {
     const r = await loadMilestone(req, res, 'client'); if (!r) return;
-    res.json(await svc.startPayment({ c: r.c, m: r.m, userId: req.userId }));
+    const b = req.body || {};
+    res.json(await svc.startPayment({ c: r.c, m: r.m, userId: req.userId, via: b.via === 'crypto' ? 'crypto' : 'card', coin: String(b.coin || '').toUpperCase() }));
+}));
+// crypto: "send" the test USDC for this milestone's open invoice (Coinbase's sandbox simulates it)
+router.post('/payments/milestones/:id/crypto/send', authenticate, limit, wrap(async (req, res) => {
+    const r = await loadMilestone(req, res, 'client'); if (!r) return;
+    await svc.sendCrypto({ m: r.m, providerOrderId: (req.body || {}).providerOrderId });
+    await after(res, r);
 }));
 router.post('/payments/milestones/:id/confirm', authenticate, limit, wrap(async (req, res) => {
     const r = await loadMilestone(req, res, 'client'); if (!r) return;
@@ -207,6 +226,22 @@ router.post('/payments/milestones/:id/changes', authenticate, wrap(async (req, r
 router.post('/payments/milestones/:id/approve', authenticate, limit, wrap(async (req, res) => {
     const r = await loadMilestone(req, res, 'client'); if (!r) return;
     await svc.approve({ c: r.c, m: r.m, userId: req.userId }); await after(res, r);
+}));
+// disputes (pay up front): open one, offer a split, answer the other side's offer
+router.post('/payments/milestones/:id/dispute', authenticate, limit, wrap(async (req, res) => {
+    const r = await loadMilestone(req, res); if (!r) return;
+    await svc.openDispute({ c: r.c, m: r.m, role: r.role, userId: req.userId, reason: (req.body || {}).reason }); await after(res, r);
+}));
+router.post('/payments/milestones/:id/dispute/offer', authenticate, limit, wrap(async (req, res) => {
+    const r = await loadMilestone(req, res); if (!r) return;
+    const b = req.body || {};
+    const toFreelancer = money.rupeesOrZero(b.toFreelancer);
+    if (toFreelancer == null) return fail(res, 422, 'Enter the amount in rupees.', { field: 'amount' });
+    await svc.offerSplit({ c: r.c, m: r.m, role: r.role, userId: req.userId, toFreelancer, note: b.note }); await after(res, r);
+}));
+router.post('/payments/milestones/:id/dispute/answer', authenticate, limit, wrap(async (req, res) => {
+    const r = await loadMilestone(req, res); if (!r) return;
+    await svc.answerOffer({ c: r.c, m: r.m, role: r.role, userId: req.userId, accept: (req.body || {}).accept === true }); await after(res, r);
 }));
 router.post('/payments/milestones/:id/refund', authenticate, limit, wrap(async (req, res) => {
     const r = await loadMilestone(req, res); if (!r) return;

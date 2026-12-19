@@ -153,15 +153,29 @@ const findOpen = (mid) => Payment.findOne({ milestone: mid, status: { $in: ['cre
 const sleep = (ms) => new Promise((ok) => setTimeout(ok, ms));
 const CLAIM_MS = 30 * 1000;
 
-const startPayment = async ({ c, m: m0, userId }) => {
+const startPayment = async ({ c, m: m0, userId, via, coin }) => {
     let m = m0;
-    const a = adapter();
+    const isCrypto = via === 'crypto';
+    if (isCrypto && !(config.cryptoOn() && c.plan === 'upfront')) no(409, 'Crypto payment is only for projects paid up front.', 'no_crypto');
+    if (isCrypto && !require('./coinbase').COINS[coin]) no(422, 'Pick a coin to pay with.', 'coin');
+    const a = isCrypto ? registry.byId('coinbase') : adapter();
     if (c.status !== 'active') no(409, 'Both of you have to accept the offer before anything can be paid.');
     if (m.workStatus === 'cancelled') no(409, 'This milestone was cancelled.');
 
     // an open, unexpired order for this milestone is reused, so two clicks open one checkout
     const open = await findOpen(m._id);
-    if (open) return publicCheckout(open, open.checkout);
+    const same = (p) => p.provider === a.id && (!isCrypto || (p.checkout && p.checkout.coin === coin));
+    if (open && same(open)) return publicCheckout(open, open.checkout);
+    if (open) {
+        // the client switched how to pay: ask about the old checkout first, and drop it only if nothing came in
+        await resyncPayment(open.toObject ? open.toObject() : open, 'switch_method');
+        const now = await Payment.findById(open._id).lean();
+        if (['created', 'pending'].includes(now.status)) {
+            await Payment.updateOne({ _id: open._id, status: { $in: ['created', 'pending'] } }, { $set: { status: 'expired', failureReason: 'The client chose another way to pay' } });
+            if (!(await findOpen(m._id))) await Milestone.updateOne({ _id: m._id, moneyStatus: 'payment_pending' }, { $set: { moneyStatus: 'unpaid' }, $inc: { version: 1 } });
+        }
+        m = await Milestone.findById(m._id).lean();
+    }
     if (m.moneyStatus === 'payment_pending') {
         // its order may have expired: ask the provider, which also expires it if nothing was paid
         for (const p of await Payment.find({ milestone: m._id, status: { $in: ['created', 'pending', 'authorized'] } }).lean()) await resyncPayment(p, 'pay_click');
@@ -181,13 +195,13 @@ const startPayment = async ({ c, m: m0, userId }) => {
         no(409, 'A payment is already being started for this milestone. Refresh in a moment.', 'busy');
     }
     try {
-        return await openCheckout({ a, c, m, userId, vendor });
+        return await openCheckout({ a, c, m, userId, vendor, extra: isCrypto ? { coin } : {} });
     } finally {
         await Milestone.updateOne({ _id: m._id, checkoutClaimAt: now }, { $set: { checkoutClaimAt: null } });
     }
 };
 
-const openCheckout = async ({ a, c, m, userId, vendor }) => {
+const openCheckout = async ({ a, c, m, userId, vendor, extra = {} }) => {
 
     const attempt = (await Payment.countDocuments({ milestone: m._id })) + 1;
     const key = `pay:${m._id}:${attempt}`;
@@ -208,7 +222,7 @@ const openCheckout = async ({ a, c, m, userId, vendor }) => {
         amount: m.amount,
         onBehalfOf: pay.onBehalfOf,
         splits: c.paymentMode === 'd_split_hold' ? [{ providerAccountId: vendor.providerAccountId, amount: m.freelancerShare, hold: true }] : undefined,
-        receipt: `m${m._id}a${attempt}`, expiresAt: pay.expiresAt, idempotencyKey: key,
+        receipt: `m${m._id}a${attempt}`, expiresAt: pay.expiresAt, idempotencyKey: key, ...extra,
     }));
     await Payment.updateOne({ _id: pay._id }, { $set: { providerOrderId: order.providerOrderId, checkout: order.checkout, status: 'pending' } });
     await Milestone.updateOne({ _id: m._id, moneyStatus: { $in: PAYABLE } }, { $set: { moneyStatus: 'payment_pending' }, $inc: { version: 1 } });
@@ -261,6 +275,16 @@ const refundStray = async (pay, stray) => {
     return r.providerRefundId;
 };
 
+// Crypto: the client "sends" the USDC for its open invoice, which asks Coinbase's sandbox to simulate
+// the deposit. What happened is then fetched from Coinbase and applied like any provider's payment.
+const sendCrypto = async ({ m, providerOrderId }) => {
+    const pay = await Payment.findOne({ milestone: m._id, provider: 'coinbase', providerOrderId: String(providerOrderId || '') }).lean();
+    if (!pay) no(404, "That invoice doesn't belong to this project.");
+    if (!['created', 'pending', 'authorized', 'captured'].includes(pay.status)) no(409, 'This invoice is closed. Start the payment again.', 'closed');
+    await callProvider('cryptoSend', `cryptosend:${pay._id}`, () => registry.byId('coinbase').sim.send(pay.providerOrderId, String(pay._id)));
+    return resyncPayment(pay, 'crypto_send');
+};
+
 // ------------------------------------------------------------------ the work
 const work = async (m, from, set, actor, action, extra = {}) => {
     const r = await Milestone.updateOne({ _id: m._id, workStatus: { $in: from }, ...extra.filter }, { $set: set, $inc: { version: 1 }, ...(extra.push ? { $push: extra.push } : {}) });
@@ -281,11 +305,11 @@ const submitWork = ({ c, m, userId, note, links, finalLinks }) => {
     if (upfront && !(finalLinks && finalLinks.length)) no(422, 'Add at least one link to the final files. The client gets them once the payment is released to you.', 'final_links');
     if (!text && !(links && links.length) && !(finalLinks && finalLinks.length)) no(422, 'Add a link to the work, or a note saying where to find it.', 'empty');
     return work(m, ['in_progress', 'changes_requested'], { workStatus: 'submitted' }, userActor(userId, 'freelancer'), 'milestone.submitted',
-        { push: { submissions: { at: new Date(), note: text, ...(links && links.length ? { links } : {}), ...(upfront && finalLinks && finalLinks.length ? { finalLinks } : {}) } } });
+        { push: { submissions: { at: new Date(), note: text, ...(links && links.length ? { links } : {}), ...(upfront && finalLinks && finalLinks.length ? { finalLinks } : {}) } }, filter: { moneyStatus: { $ne: 'disputed' } }, why: "That can't be done while a dispute is open." });
 };
 
 const askChanges = ({ m, userId, note }) => work(m, ['submitted'], { workStatus: 'changes_requested' }, userActor(userId, 'client'), 'milestone.changes_requested',
-    { push: { changeRequests: { at: new Date(), note: String(note || '').slice(0, 4000) } } });
+    { push: { changeRequests: { at: new Date(), note: String(note || '').slice(0, 4000) } }, filter: { moneyStatus: { $ne: 'disputed' } }, why: "That can't be done while a dispute is open." });
 
 // The client approves the work. In the hold model that asks the provider to release the share;
 // the milestone only reads "released" once the provider confirms it.
@@ -359,6 +383,91 @@ const autoReleaseDue = async (c) => {
     return done;
 };
 
+// ------------------------------------------------------------------ pay up front: disputes
+// After delivery either side can open a dispute. The held part (price - advance) is frozen: no
+// release, no refund, no changes. The two sides can agree a split; otherwise WorkHive's admin decides.
+const DISPUTE_DAYS = 7;
+const heldOf = (m) => m.amount - (m.advanceAmount || 0) - (m.refundedAmount || 0);
+
+const openDispute = async ({ c, m, role, userId, reason }) => {
+    if (c.plan !== 'upfront') no(409, 'Disputes are for projects paid up front through WorkHive.');
+    const why = String(reason || '').trim();
+    if (why.length < 10) no(422, 'Say what is wrong, in a sentence or two.', 'reason');
+    const can = role === 'client' ? ['submitted'] : ['submitted', 'changes_requested'];
+    const now = new Date();
+    const r = await Milestone.updateOne(
+        { _id: m._id, moneyStatus: 'held_by_workhive', workStatus: { $in: can } },
+        { $set: { moneyStatus: 'disputed', moneyBefore: 'held_by_workhive', dispute: { status: 'open', openedBy: role, reason: why.slice(0, 2000), openedAt: now, decideAfter: new Date(now.getTime() + DISPUTE_DAYS * DAY_MS), offers: [] } }, $inc: { version: 1 } },
+    );
+    if (!r.modifiedCount) no(409, role === 'client' ? 'A dispute can be opened once the work is delivered and before the payment is released.' : 'A dispute can be opened after you deliver the work and before the payment is released.', 'dispute_state');
+    await audit({ actor: userActor(userId, role), action: 'dispute.opened', target: { type: 'milestone', id: String(m._id) }, after: { reason: why.slice(0, 200) } });
+    await Contract.updateOne({ _id: c._id }, { $push: { events: { by: role, type: 'dispute', note: 'Dispute opened' } } });
+};
+
+// one side offers how to split the held part; a new offer replaces that side's earlier one
+const offerSplit = async ({ c, m, role, userId, toFreelancer, note }) => {
+    if (!m.dispute || m.dispute.status !== 'open' || m.moneyStatus !== 'disputed') no(409, 'There is no open dispute on this project.', 'dispute_state');
+    const held = heldOf(m);
+    if (!Number.isInteger(toFreelancer) || toFreelancer < 0 || toFreelancer > held) no(422, `Enter an amount from ₹0 to ${money.rupees(held)}.`, 'amount');
+    const offers = (m.dispute.offers || []).map((o) => (o.status === 'pending' ? { ...o, status: 'replaced' } : o));
+    offers.push({ by: role, toFreelancer, note: String(note || '').trim().slice(0, 500), at: new Date(), status: 'pending' });
+    const r = await Milestone.updateOne({ _id: m._id, version: m.version, 'dispute.status': 'open' }, { $set: { 'dispute.offers': offers }, $inc: { version: 1 } });
+    if (!r.modifiedCount) no(409, 'This dispute just changed. Refresh the page.', 'busy');
+    await audit({ actor: userActor(userId, role), action: 'dispute.offer', target: { type: 'milestone', id: String(m._id) }, after: { toFreelancer } });
+};
+
+// the other side accepts or turns down the pending offer
+const answerOffer = async ({ c, m, role, userId, accept }) => {
+    if (!m.dispute || m.dispute.status !== 'open' || m.moneyStatus !== 'disputed') no(409, 'There is no open dispute on this project.', 'dispute_state');
+    const offers = m.dispute.offers || [];
+    const i = offers.map((o) => o.status).lastIndexOf('pending');
+    if (i < 0 || offers[i].by === role) no(409, 'There is no offer from the other side to answer.', 'no_offer');
+    if (!accept) {
+        const next = offers.map((o, j) => (j === i ? { ...o, status: 'declined' } : o));
+        const r = await Milestone.updateOne({ _id: m._id, version: m.version }, { $set: { 'dispute.offers': next }, $inc: { version: 1 } });
+        if (!r.modifiedCount) no(409, 'This dispute just changed. Refresh the page.', 'busy');
+        await audit({ actor: userActor(userId, role), action: 'dispute.offer_declined', target: { type: 'milestone', id: String(m._id) } });
+        return;
+    }
+    const fresh = await Milestone.findOneAndUpdate({ _id: m._id, version: m.version }, { $set: { [`dispute.offers.${i}.status`]: 'accepted' }, $inc: { version: 1 } }, { new: true }).lean();
+    if (!fresh) no(409, 'This dispute just changed. Refresh the page.', 'busy');
+    await settleDispute({ c, m: fresh, toFreelancer: offers[i].toFreelancer, by: 'agreement', userId, role });
+};
+
+// Carry out a split of the held part: the client's part is refunded through the provider, the
+// freelancer's part is released (and the final files open) once that refund has gone through.
+const settleDispute = async ({ c, m, toFreelancer, by, userId, role, adminNote }) => {
+    if (!m.dispute || m.dispute.status !== 'open' || m.moneyStatus !== 'disputed') no(409, 'There is no open dispute on this project.', 'dispute_state');
+    const held = heldOf(m);
+    if (!Number.isInteger(toFreelancer) || toFreelancer < 0 || toFreelancer > held) no(422, `Enter an amount from ₹0 to ${money.rupees(held)}.`, 'amount');
+    const toClient = held - toFreelancer;
+    const now = new Date();
+    const outcome = { toFreelancer, toClient, at: now, by, ...(adminNote ? { adminNote: String(adminNote).slice(0, 1000) } : {}) };
+    const status = by === 'admin' ? 'decided' : 'settled';
+    const actor = userActor(userId, role);
+    if (toClient > 0) {
+        await submitRefund({
+            c, m, amount: toClient, userId, role, reason: by === 'admin' ? 'Dispute decided by WorkHive' : 'Dispute settled by agreement',
+            set: { 'dispute.status': status, 'dispute.outcome': outcome }, undo: { 'dispute.status': 'open', 'dispute.outcome': null },
+        });
+    } else {
+        const r = await Milestone.updateOne(
+            { _id: m._id, version: m.version, moneyStatus: 'disputed' },
+            { $set: { 'dispute.status': status, 'dispute.outcome': outcome, moneyStatus: 'released_by_workhive', workStatus: 'approved', approvedAt: now, finalReleasedAt: now, releasedBy: 'dispute', filesOpen: true }, $inc: { version: 1 } },
+        );
+        if (!r.modifiedCount) no(409, 'This dispute just changed. Refresh the page.', 'busy');
+        const pay = await Payment.findById(m.activePayment).lean();
+        await postJournal({
+            journalId: `dispute_release:${m._id}`, source: { type: 'dispute_release', id: String(m._id) }, mode: pay.mode, provider: pay.provider, providerRef: pay.providerPaymentId,
+            contract: c._id, milestone: m._id, memo: `Dispute ${status}: all of the held part to the freelancer`,
+            legs: [{ account: `workhive_test_collections:${pay.provider}`, debit: toFreelancer }, { account: `released_to_freelancer:${c.freelancer}`, credit: toFreelancer }],
+        });
+    }
+    await audit({ actor, action: `dispute.${status}`, target: { type: 'milestone', id: String(m._id) }, after: { toFreelancer, toClient } });
+    await Contract.updateOne({ _id: c._id }, { $push: { events: { by: by === 'admin' ? 'system' : role, type: 'dispute', note: by === 'admin' ? 'Dispute decided by WorkHive' : 'Dispute settled by agreement' } } });
+    await maybeComplete(c._id);
+};
+
 // ------------------------------------------------------------------ refunds
 // Full refund of a paid milestone (rules in canRefund). The milestone reads "refund pending" until
 // the provider says the refund was processed; only then "refunded".
@@ -387,14 +496,20 @@ const canRefund = (c, m, role) => {
 };
 
 const refundMilestone = async ({ c, m, userId, role, reason }) => {
-    const a = adapter();
     const why = canRefund(c, m, role);
     if (why) no(409, why, 'not_refundable');
-    const pay = await Payment.findById(m.activePayment).lean();
     const owed = c.plan === 'upfront' && role === 'client' ? m.amount - (m.advanceAmount || 0) - (m.refundedAmount || 0) : m.amount - (m.refundedAmount || 0);
     if (!(owed > 0)) no(409, 'There is nothing left to refund.', 'not_refundable');
-    const parts = money.splitRefund(owed, m);
-    const r = await Milestone.updateOne({ _id: m._id, moneyStatus: m.moneyStatus, version: m.version }, { $set: { moneyStatus: 'refund_pending', moneyBefore: m.moneyStatus }, $inc: { version: 1 } });
+    return submitRefund({ c, m, amount: owed, userId, role, reason });
+};
+
+// Send a refund of `amount` to the provider. The milestone reads "refund pending" until the provider
+// processes it. `set` is written in the same step; `undo` puts things back if the provider refuses.
+const submitRefund = async ({ c, m, amount, userId, role, reason, set = {}, undo = {} }) => {
+    const pay = await Payment.findById(m.activePayment).lean();
+    const a = registry.byId(pay.provider) || adapter();
+    const parts = money.splitRefund(amount, m);
+    const r = await Milestone.updateOne({ _id: m._id, moneyStatus: m.moneyStatus, version: m.version }, { $set: { moneyStatus: 'refund_pending', moneyBefore: m.moneyStatus, ...set }, $inc: { version: 1 } });
     if (!r.modifiedCount) no(409, 'This milestone just changed. Refresh the page.', 'busy');
     const n = (await Refund.countDocuments({ milestone: m._id })) + 1;
     const key = `refund:${m._id}:${n}`;
@@ -411,7 +526,7 @@ const refundMilestone = async ({ c, m, userId, role, reason }) => {
         // the provider refused: nothing was refunded, so the milestone goes back to how it was
         if (!err.retryable) {
             await Refund.updateOne({ _id: doc._id, status: 'requested' }, { $set: { status: 'failed', failureReason: String(err.message).slice(0, 300) } });
-            await Milestone.updateOne({ _id: m._id, moneyStatus: 'refund_pending' }, { $set: { moneyStatus: m.moneyStatus }, $inc: { version: 1 } });
+            await Milestone.updateOne({ _id: m._id, moneyStatus: 'refund_pending' }, { $set: { moneyStatus: m.moneyStatus, ...undo }, $inc: { version: 1 } });
         }
         throw err;
     }
@@ -446,6 +561,7 @@ const processEvent = async (a, ev) => {
 };
 
 module.exports = {
+    sendCrypto, openDispute, offerSplit, answerOffer, settleDispute, heldOf, DISPUTE_DAYS,
     Refusal, setUpVendor, syncVendor, vendorFor, createOffer, acceptOffer, endOffer, startPayment, confirmReturn, autoReleaseAt, autoReleaseDue, AUTO_RELEASE_DAYS,
     resyncPayment, resyncRefund, startWork, submitWork, askChanges, approve, requestRelease, refundMilestone, canRefund, processEvent,
 };

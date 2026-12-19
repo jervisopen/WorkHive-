@@ -14,6 +14,7 @@ import FindFreelancer from "./FindFreelancer";
 import Dashboard from "./Components/Dashboard";
 import PublicProfile from "./Components/PublicProfile";
 import Messages from "./Components/Messages";
+import AdminPage from "./Components/AdminPage";
 import AboutPage from "./Components/legal/AboutPage";
 import PricingPage from "./Components/legal/PricingPage";
 import ContactPage from "./Components/legal/ContactPage";
@@ -50,6 +51,7 @@ const Paths = () => {
       <Route path="/people/:id" element={<PublicProfile />}></Route>
       <Route path="/messages" element={<Messages />}></Route>
       <Route path="/messages/:id" element={<Messages />}></Route>
+      <Route path="/admin" element={<AdminPage />}></Route>
       <Route path="/about" element={<AboutPage />}></Route>
       <Route path="/pricing" element={<PricingPage />}></Route>
       <Route path="/contact" element={<ContactPage />}></Route>

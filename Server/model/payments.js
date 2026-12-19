@@ -61,7 +61,20 @@ const milestoneSchema = Schema({
     advanceAmount: Number,         // pay-up-front plan: released to the freelancer when the client pays
     advanceReleasedAt: Date,
     finalReleasedAt: Date,
-    releasedBy: { type: String, enum: ['client', 'auto'] },
+    releasedBy: { type: String, enum: ['client', 'auto', 'dispute'] },
+    filesOpen: Boolean,            // the client may open the final files (released, or a dispute gave the freelancer a share)
+    // pay up front: a disagreement over delivered work. The held part is frozen while it's open; the two
+    // sides can agree a split, otherwise WorkHive's admin decides.
+    dispute: {
+        status: { type: String, enum: ['open', 'settled', 'decided'] },
+        openedBy: { type: String, enum: ['client', 'freelancer'] },
+        reason: { type: String, maxlength: 2000 },
+        openedAt: Date,
+        decideAfter: Date,         // when WorkHive steps in if they haven't agreed
+        offers: [{ _id: false, by: { type: String, enum: ['client', 'freelancer'] }, toFreelancer: Number, note: { type: String, maxlength: 500 }, at: Date,
+            status: { type: String, enum: ['pending', 'accepted', 'declined', 'replaced'] } }],
+        outcome: { toFreelancer: Number, toClient: Number, at: Date, by: { type: String, enum: ['agreement', 'admin'] }, adminNote: { type: String, maxlength: 1000 } },
+    },
     changeRequests: [{ _id: false, at: Date, note: String }],
     approvedAt: Date,
     activePayment: { type: Id, ref: 'Payment' },

@@ -6,7 +6,7 @@
 import React, { useCallback, useEffect, useId, useRef, useState } from "react";
 import styled from "styled-components";
 import { Link } from "react-router-dom";
-import { FiCheck, FiClock, FiLock, FiPackage, FiRefreshCw, FiRotateCcw } from "react-icons/fi";
+import { FiAlertTriangle, FiCheck, FiClock, FiCopy, FiHexagon, FiLock, FiPackage, FiRefreshCw, FiRotateCcw } from "react-icons/fi";
 import { api, rupees } from "../Helpers/api";
 import ActionButton from "./ActionButton";
 import MessageButton from "./MessageButton";
@@ -210,7 +210,7 @@ export default function MilestoneProject({ c: listed, side, pay, onChanged }) {
       {v.status !== "offered" && v.status !== "cancelled" && (
         <ol className="milestones" aria-label="Milestones">
           {v.milestones.map((m) => (
-            <Milestone key={m._id} m={m} v={v} side={side} otherName={otherName} flName={flName} P={P} busy={busy} act={act} post={post} openCheckout={setCheckout} checkout={checkout} fakeMode={pay && pay.mode === "fake"} />
+            <Milestone key={m._id} m={m} v={v} side={side} otherName={otherName} flName={flName} P={P} busy={busy} act={act} post={post} openCheckout={setCheckout} checkout={checkout} fakeMode={pay && pay.mode === "fake"} crypto={(pay && pay.crypto) || null} />
           ))}
         </ol>
       )}
@@ -235,7 +235,9 @@ const isYourTurn = (v, side, vendor) => {
   if (v.status === "offered") return side === "freelancer";
   if (v.status !== "active") return false;
   return v.milestones.some((m) =>
-    side === "client"
+    m.moneyStatus === "disputed"
+      ? Boolean(m.dispute && (m.dispute.offers || []).some((o) => o.status === "pending" && o.by !== side))
+      : side === "client"
       ? (PAYABLE.includes(m.moneyStatus) && m.workStatus !== "cancelled" && v.milestones.filter((x) => x.seq < m.seq).every((x) => x.moneyStatus !== "unpaid")) || m.workStatus === "submitted"
       : ["in_progress", "changes_requested"].includes(m.workStatus) || (m.workStatus === "not_started" && ["held_by_provider", "paid_to_freelancer", "collected"].includes(m.moneyStatus))
   );
@@ -437,7 +439,7 @@ function PayoutSetup({ vendor, P, busy, act, post, loadVendor, testMode, provide
 }
 
 // ---------------------------------------------------------------- one milestone
-function Milestone({ m, v, side, otherName, flName, P, busy, act, post, openCheckout, checkout, fakeMode }) {
+function Milestone({ m, v, side, otherName, flName, P, busy, act, post, openCheckout, checkout, fakeMode, crypto }) {
   const id = useId();
   const k = (what) => `${m._id}:${what}`;
   const path = (what) => `/payments/milestones/${m._id}/${what}`;
@@ -450,9 +452,10 @@ function Milestone({ m, v, side, otherName, flName, P, busy, act, post, openChec
   const done = m.workStatus === "approved" && ["settled", "paid_to_freelancer", "collected", "released_by_workhive"].includes(m.moneyStatus);
   const held = v.paymentMode === "d_split_hold";
 
-  const startPay = () =>
-    act(k("pay"), async () => {
-      const r = await post(path("pay"));
+  const canCrypto = Boolean(crypto && crypto.length && v.plan === "upfront");
+  const startPay = (via = "card") =>
+    act(k(via === "crypto" ? "crypto" : "pay"), async () => {
+      const r = await post(path("pay"), via === "crypto" ? { via: "crypto", coin: "USDC" } : undefined);
       if (!r.ok) return { ...r, data: null };
       const co = r.data.checkout;
       if (co && co.provider === "razorpay") return payWithRazorpay(r.data);
@@ -551,28 +554,53 @@ function Milestone({ m, v, side, otherName, flName, P, busy, act, post, openChec
             <p className="locked">
               <FiLock aria-hidden />
               <span>
-                {lastSub.finalLinksLocked === 1 ? "1 final file link opens" : `${lastSub.finalLinksLocked} final file links open`} when you approve
-                {m.autoReleaseAt ? <>, or automatically on <On d={m.autoReleaseAt} /> if you don't answer</> : ""}.
+                {m.workStatus === "cancelled" ? (
+                  <>{lastSub.finalLinksLocked === 1 ? "1 final file link stays" : `${lastSub.finalLinksLocked} final file links stay`} locked: nothing was released for it.</>
+                ) : m.moneyStatus === "disputed" || m.moneyStatus === "refund_pending" ? (
+                  <>
+                    {lastSub.finalLinksLocked === 1 ? "1 final file link opens" : `${lastSub.finalLinksLocked} final file links open`} if the dispute ends with money
+                    released to {otherName}.
+                  </>
+                ) : (
+                  <>
+                    {lastSub.finalLinksLocked === 1 ? "1 final file link opens" : `${lastSub.finalLinksLocked} final file links open`} when you approve
+                    {m.autoReleaseAt ? <>, or automatically on <On d={m.autoReleaseAt} /> if you don't answer</> : ""}.
+                  </>
+                )}
               </span>
             </p>
           )}
         </div>
       )}
 
-      {isOpen && <TestCheckout checkout={checkout} m={m} P={P} fakeMode={fakeMode} act={act} post={post} close={() => openCheckout(null)} busy={busy} />}
+      {m.dispute && <DisputePanel m={m} side={side} otherName={otherName} busy={busy} act={act} post={post} k={k} path={path} />}
+
+      {isOpen && checkout.provider === "coinbase" && <CryptoCheckout checkout={checkout} m={m} v={v} act={act} post={post} close={() => openCheckout(null)} busy={busy} />}
+      {isOpen && checkout.provider !== "coinbase" && <TestCheckout checkout={checkout} m={m} P={P} fakeMode={fakeMode} act={act} post={post} close={() => openCheckout(null)} busy={busy} />}
 
       {v.status === "active" && !isOpen && (
         <div className="actions">
           {side === "client" && PAYABLE.includes(m.moneyStatus) && m.workStatus !== "cancelled" && (
-            <ActionButton busy={busy === k("pay")} busyLabel="Opening the checkout" disabled={!!busy} onClick={startPay}>
+            <ActionButton busy={busy === k("pay")} busyLabel="Opening the checkout" disabled={!!busy} onClick={() => startPay("card")}>
               {m.moneyStatus === "payment_failed" ? "Try paying again" : "Pay"} {rupees(m.amount)}
             </ActionButton>
           )}
+          {side === "client" && PAYABLE.includes(m.moneyStatus) && m.workStatus !== "cancelled" && canCrypto && (
+            <ActionButton className="fl-btn fl-btn-line" busy={busy === k("crypto")} busyLabel="Creating the crypto invoice" disabled={!!busy} onClick={() => startPay("crypto")}>
+              <FiHexagon aria-hidden /> Pay with crypto
+            </ActionButton>
+          )}
           {side === "client" && PAYABLE.includes(m.moneyStatus) && m.workStatus !== "cancelled" && v.provider === "razorpay" && (
-            <p className="pay-note">Payments are processed in Razorpay test mode.</p>
+            <p className="pay-note">Payments are processed in Razorpay test mode{canCrypto ? "; crypto in Coinbase's sandbox" : ""}.</p>
           )}
           {side === "client" && m.moneyStatus === "payment_pending" && (
-            <ActionButton className="fl-btn fl-btn-line" busy={busy === k("pay")} busyLabel="Opening the checkout" disabled={!!busy} onClick={startPay}>
+            <ActionButton
+              className="fl-btn fl-btn-line"
+              busy={busy === k(m.via === "coinbase" ? "crypto" : "pay")}
+              busyLabel="Opening the checkout"
+              disabled={!!busy}
+              onClick={() => startPay(m.via === "coinbase" ? "crypto" : "card")}
+            >
               Back to the checkout
             </ActionButton>
           )}
@@ -581,7 +609,7 @@ function Milestone({ m, v, side, otherName, flName, P, busy, act, post, openChec
               Start this milestone
             </ActionButton>
           )}
-          {side === "freelancer" && ["in_progress", "changes_requested"].includes(m.workStatus) && (
+          {side === "freelancer" && ["in_progress", "changes_requested"].includes(m.workStatus) && m.moneyStatus !== "disputed" && (
             <SubmitMilestone
               upfront={v.plan === "upfront"}
               m={m}
@@ -591,7 +619,7 @@ function Milestone({ m, v, side, otherName, flName, P, busy, act, post, openChec
               send={(body) => act(k("submit"), () => post(path("submit"), body), `Work sent. ${otherName} can review it now.`)}
             />
           )}
-          {side === "client" && m.workStatus === "submitted" && (
+          {side === "client" && m.workStatus === "submitted" && m.moneyStatus !== "disputed" && (
             <>
               <Confirm
                 label="Approve the work"
@@ -632,6 +660,19 @@ function Milestone({ m, v, side, otherName, flName, P, busy, act, post, openChec
               disabled={!!busy}
             />
           )}
+          {v.plan === "upfront" && m.moneyStatus === "held_by_workhive" && (side === "client" ? m.workStatus === "submitted" : ["submitted", "changes_requested"].includes(m.workStatus)) && (
+            <NoteAction
+              id={`${id}-dsp`}
+              open={side === "client" ? "Reject and open a dispute" : "Open a dispute"}
+              icon={<FiAlertTriangle aria-hidden />}
+              label={side === "client" ? "What's wrong with the work?" : "What's the problem?"}
+              hint={`WorkHive holds the ${rupees(m.held)} that isn't released yet, and the final files stay locked. You and ${otherName} can agree a split; if you can't within 7 days, WorkHive decides.`}
+              send="Open the dispute"
+              busy={busy === k("dispute")}
+              disabled={!!busy}
+              onSend={(reason) => act(k("dispute"), () => post(path("dispute"), { reason }), `Dispute opened. ${otherName} can see it now.`)}
+            />
+          )}
           {WAITING.includes(m.moneyStatus) && (
             <ActionButton className="fl-btn fl-btn-line" busy={busy === k("resync")} busyLabel={`Checking with ${P}`} disabled={!!busy} onClick={() => act(k("resync"), () => post(path("resync")))}>
               <FiRefreshCw aria-hidden /> Check with {P}
@@ -667,6 +708,119 @@ function SubmitMilestone({ m, otherName, busy, sending, send, upfront }) {
       onCancel={() => setOpen(false)}
       hintText={`${otherName} opens the links, then approves this milestone or asks for changes.`}
     />
+  );
+}
+
+// A dispute on a project paid up front: what was said, the offers, and a form to offer a split.
+const whoName = (by, side, otherName) => (by === side ? "You" : otherName);
+function DisputePanel({ m, side, otherName, busy, act, post, k, path }) {
+  const d = m.dispute;
+  const id = useId();
+  const [amount, setAmount] = useState("");
+  const [note, setNote] = useState("");
+  const [error, setError] = useState("");
+  const amountRef = useRef(null);
+  const held = m.held;
+  const offers = d.offers || [];
+  const pending = offers.filter((o) => o.status === "pending").slice(-1)[0];
+  const theirs = pending && pending.by !== side;
+  const fl = side === "freelancer" ? "you" : otherName;
+  const cl = side === "client" ? "you" : otherName;
+  const split = (o) => `${rupees(o.toFreelancer)} to ${o.by === "freelancer" ? (side === "freelancer" ? "you" : otherName) : fl}, ${rupees(held - o.toFreelancer)} back to ${cl}`;
+  const entered = (() => {
+    const s = String(amount).replace(/[,\s₹]/g, "");
+    if (!/^\d+(\.\d{1,2})?$/.test(s)) return null;
+    const p = Math.round(Number(s) * 100);
+    return p >= 0 && p <= held ? p : null;
+  })();
+  const send = (e) => {
+    e.preventDefault();
+    if (entered == null) {
+      setError(`Enter an amount from ₹0 to ${rupees(held)}.`);
+      amountRef.current && amountRef.current.focus();
+      return;
+    }
+    setError("");
+    act(k("offer"), () => post(path("dispute/offer"), { toFreelancer: String(entered / 100), note: note.trim() }), `Offer sent to ${otherName}.`).then((r) => {
+      if (r && r.ok) {
+        setAmount("");
+        setNote("");
+      }
+    });
+  };
+  if (d.status !== "open")
+    return (
+      <div className="callout plain dispute">
+        <p className="c-head">
+          <FiAlertTriangle aria-hidden /> {d.outcome && d.outcome.by === "admin" ? "WorkHive decided the dispute" : "The dispute was settled by agreement"}
+          {d.outcome && <> on <On d={d.outcome.at} /></>}
+        </p>
+        {d.outcome && (
+          <p className="hint">
+            {rupees(d.outcome.toFreelancer)} to {fl}, {rupees(d.outcome.toClient)} back to {cl}.
+          </p>
+        )}
+        {d.outcome && d.outcome.adminNote && <p className="quote">WorkHive: “{d.outcome.adminNote}”</p>}
+      </div>
+    );
+  return (
+    <div className="callout dispute" role="group" aria-labelledby={`${id}-h`}>
+      <p className="c-head" id={`${id}-h`}>
+        <FiAlertTriangle aria-hidden /> {whoName(d.openedBy, side, otherName)} opened a dispute on <On d={d.openedAt} />
+      </p>
+      <p className="quote">“{d.reason}”</p>
+      <p className="hint">
+        WorkHive holds {rupees(held)} and the final files stay locked. Agree how to split it here. If you can't agree by <On d={d.decideAfter} />, WorkHive
+        decides after looking at the work and your messages.
+      </p>
+      {pending && (
+        <div className="offer">
+          <p>
+            <b>{theirs ? `${otherName} offers` : "Your offer"}:</b> {split(pending)}.{pending.note ? ` “${pending.note}”` : ""}
+            {!theirs && ` Waiting for ${otherName} to answer.`}
+          </p>
+          {theirs && (
+            <div className="row">
+              <Confirm
+                label="Accept this split"
+                icon={<FiCheck aria-hidden />}
+                question={`Accept ${split(pending)}? This ends the dispute and can't be undone.`}
+                yes="Accept"
+                k={k("accept")}
+                run={() => act(k("accept"), () => post(path("dispute/answer"), { accept: true }), "Split accepted. The dispute is over.")}
+                disabled={!!busy}
+              />
+              <ActionButton className="fl-btn fl-btn-line" busy={busy === k("decline")} busyLabel="Turning it down" disabled={!!busy} onClick={() => act(k("decline"), () => post(path("dispute/answer"), { accept: false }), "Offer turned down.")}>
+                Turn it down
+              </ActionButton>
+            </div>
+          )}
+        </div>
+      )}
+      <form className="offer-form-d" onSubmit={send} noValidate>
+        <div className="fl-field" data-invalid={!!error || undefined}>
+          <label htmlFor={`${id}-amt`}>{pending && !theirs ? "Change your offer: " : "Offer a split: "}how much goes to {side === "freelancer" ? "you" : otherName}? (₹)</label>
+          <input id={`${id}-amt`} ref={amountRef} inputMode="decimal" value={amount} onChange={(e) => { setAmount(e.target.value); if (error) setError(""); }} placeholder={`0 to ${held / 100}`} aria-invalid={!!error} aria-describedby={`${id}-amt-h`} />
+          <span className="hint" id={`${id}-amt-h`}>
+            {entered != null ? `${rupees(entered)} to ${fl}, ${rupees(held - entered)} back to ${cl}.` : `Out of the ${rupees(held)} WorkHive holds. The rest goes back to ${cl}.`}
+          </span>
+          {error && (
+            <span className="fl-error" role="alert">
+              {error}
+            </span>
+          )}
+        </div>
+        <div className="fl-field">
+          <label htmlFor={`${id}-note`}>Note (optional)</label>
+          <input id={`${id}-note`} maxLength={500} value={note} onChange={(e) => setNote(e.target.value)} />
+        </div>
+        <div className="row">
+          <ActionButton type="submit" className="fl-btn fl-btn-line" busy={busy === k("offer")} busyLabel="Sending the offer" disabled={!!busy}>
+            Send offer
+          </ActionButton>
+        </div>
+      </form>
+    </div>
   );
 }
 
@@ -821,6 +975,109 @@ function NoteAction({ id, open: openLabel, icon, label, hint, send, onSend, busy
 // With a real provider this is where its own checkout opens. The test provider has none, so this
 // panel stands in for it: the result goes to the server exactly as a real checkout's would, and the
 // server checks its signature and asks the provider before anything shows as paid.
+// Crypto through Coinbase's sandbox. The invoice (a deposit address and a USDC amount) comes from
+// Coinbase; "Send test USDC" asks the server to have Coinbase's sandbox simulate the deposit. The
+// card only shows paid once the server has fetched the transfer from Coinbase and checked it.
+function CryptoCheckout({ checkout, m, v, act, post, close, busy }) {
+  const h = useRef(null);
+  const co = checkout.checkout || {};
+  const pay = v.payments.find((p) => p.providerOrderId === checkout.providerOrderId);
+  const status = pay ? pay.status : "pending";
+  const step = ["captured", "refunded", "partially_refunded"].includes(status) ? 3 : status === "authorized" ? 2 : 1;
+  const [now, setNow] = useState(() => Date.now());
+  const [copied, setCopied] = useState(false);
+  const left = co.expiresAt ? Math.max(0, new Date(co.expiresAt).getTime() - now) : null;
+  useEffect(() => {
+    if (h.current) h.current.focus();
+  }, []);
+  useEffect(() => {
+    const t = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(t);
+  }, []);
+  // while Coinbase is confirming, ask again every few seconds
+  const ask = useRef(null);
+  ask.current = () => act(`${m._id}:cresync`, () => post(`/payments/milestones/${m._id}/resync`));
+  const [tries, setTries] = useState(0);
+  useEffect(() => {
+    if (step !== 2 || tries >= 20) return undefined;
+    const t = setTimeout(async () => {
+      await ask.current();
+      setTries((n) => n + 1);
+    }, 3000);
+    return () => clearTimeout(t);
+  }, [step, tries]);
+  useEffect(() => {
+    if (step === 3) close();
+  }, [step, close]);
+  const copy = async () => {
+    try {
+      await navigator.clipboard.writeText(co.address);
+      setCopied(true);
+      setTimeout(() => setCopied(false), 2000);
+    } catch (e) {
+      /* the address is on screen to copy by hand */
+    }
+  };
+  const send = () =>
+    act(`${m._id}:send`, () => post(`/payments/milestones/${m._id}/crypto/send`, { providerOrderId: checkout.providerOrderId }), (r) =>
+      r.data && r.data.milestones && r.data.milestones.some((x) => x._id === m._id && x.moneyStatus === "held_by_workhive")
+        ? `Paid ${co.coinAmount} test USDC. Coinbase confirmed the transfer.`
+        : "Sent. Waiting for Coinbase to confirm the transfer."
+    );
+  const mmss = left == null ? "" : `${String(Math.floor(left / 60000)).padStart(2, "0")}:${String(Math.floor((left % 60000) / 1000)).padStart(2, "0")}`;
+  return (
+    <section className="checkout crypto" aria-labelledby={`cco-${m._id}`}>
+      <div className="cc-top">
+        <span className="coin" aria-hidden="true">
+          $
+        </span>
+        <div>
+          <h5 id={`cco-${m._id}`} tabIndex={-1} ref={h}>
+            Pay {co.coinAmount} USDC
+          </h5>
+          <p className="hint">
+            {rupees(checkout.amount)} at the demo rate of ₹{co.rate} = 1 USDC · {co.network}
+          </p>
+        </div>
+        {left != null && step === 1 && (
+          <span className={`timer${left < 120000 ? " low" : ""}`} aria-label={`Invoice expires in ${mmss}`}>
+            <FiClock aria-hidden /> {mmss}
+          </span>
+        )}
+      </div>
+      <div className="addr">
+        <span className="lbl">Send to this deposit address</span>
+        <code>{co.address}</code>
+        <button type="button" className="fl-btn fl-btn-line sm" onClick={copy}>
+          <FiCopy aria-hidden /> {copied ? "Copied" : "Copy"}
+        </button>
+      </div>
+      <ol className="cc-steps" aria-label="Payment progress">
+        <li className="done">
+          <FiCheck aria-hidden /> Invoice created at Coinbase
+        </li>
+        <li className={step >= 2 ? "done" : step === 1 ? "now" : ""}>
+          {step >= 2 ? <FiCheck aria-hidden /> : <span className="dot" aria-hidden="true" />} Test USDC sent
+        </li>
+        <li className={step >= 3 ? "done" : step === 2 ? "now" : ""} aria-live="polite">
+          {step >= 3 ? <FiCheck aria-hidden /> : <span className="dot" aria-hidden="true" />} {step === 2 ? "Coinbase is confirming…" : "Confirmed by Coinbase"}
+        </li>
+      </ol>
+      {step === 1 && (
+        <div className="row">
+          <ActionButton busy={busy === `${m._id}:send`} busyLabel="Sending through Coinbase" disabled={!!busy || left === 0} onClick={send}>
+            <FiHexagon aria-hidden /> Send test USDC
+          </ActionButton>
+          <button type="button" className="fl-btn fl-btn-line" onClick={close} disabled={!!busy}>
+            Close
+          </button>
+        </div>
+      )}
+      <p className="pay-note">Coinbase sandbox: no real crypto moves. The deposit is simulated by Coinbase and checked by WorkHive before the project counts as paid.</p>
+    </section>
+  );
+}
+
 function TestCheckout({ checkout, m, P, fakeMode, act, post, close, busy }) {
   const h = useRef(null);
   useEffect(() => {
@@ -1091,6 +1348,20 @@ const Card = styled.li`
       grid-template-columns: 1fr;
     }
   }
+  .dispute .offer {
+    margin: 10px 0;
+    padding: 10px 12px;
+    border-radius: 10px;
+    background: var(--fl-surface, rgba(255, 255, 255, 0.6));
+  }
+  .dispute .offer p {
+    margin: 0 0 8px;
+  }
+  .offer-form-d {
+    display: grid;
+    gap: 10px;
+    margin-top: 10px;
+  }
   .c-sub {
     margin: 10px 0 4px;
     font-weight: 700;
@@ -1107,6 +1378,112 @@ const Card = styled.li`
   .locked svg {
     flex: none;
     margin-top: 3px;
+  }
+  .checkout.crypto {
+    display: grid;
+    gap: 12px;
+    padding: 16px;
+    border-radius: 14px;
+    border: 2px solid #2775ca;
+    background: linear-gradient(160deg, rgba(39, 117, 202, 0.1), rgba(255, 194, 71, 0.08));
+  }
+  .crypto .cc-top {
+    display: flex;
+    gap: 12px;
+    align-items: center;
+  }
+  .crypto .cc-top > div {
+    flex: 1;
+    min-width: 0;
+  }
+  .crypto h5 {
+    margin: 0;
+    font-size: 1.15rem;
+  }
+  .crypto .hint {
+    margin: 2px 0 0;
+  }
+  .crypto .coin {
+    flex: none;
+    display: grid;
+    place-items: center;
+    width: 40px;
+    height: 40px;
+    border-radius: 50%;
+    background: #2775ca;
+    color: #fff;
+    font-weight: 800;
+    font-size: 1.2rem;
+  }
+  .crypto .timer {
+    display: inline-flex;
+    gap: 4px;
+    align-items: center;
+    font-variant-numeric: tabular-nums;
+    font-weight: 700;
+  }
+  .crypto .timer.low {
+    color: #b42318;
+  }
+  .crypto .addr {
+    display: grid;
+    grid-template-columns: 1fr auto;
+    gap: 4px 8px;
+    align-items: center;
+  }
+  .crypto .addr .lbl {
+    grid-column: 1 / -1;
+    font-size: 0.85rem;
+    font-weight: 700;
+  }
+  .crypto .addr code {
+    padding: 8px 10px;
+    border-radius: 8px;
+    background: rgba(0, 0, 0, 0.06);
+    font-size: 0.85rem;
+    overflow-wrap: anywhere;
+  }
+  .crypto .cc-steps {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    display: grid;
+    gap: 6px;
+  }
+  .crypto .cc-steps li {
+    display: flex;
+    gap: 8px;
+    align-items: center;
+    opacity: 0.55;
+  }
+  .crypto .cc-steps li.done,
+  .crypto .cc-steps li.now {
+    opacity: 1;
+  }
+  .crypto .cc-steps li.done svg {
+    color: #1a7f37;
+  }
+  .crypto .cc-steps .dot {
+    width: 10px;
+    height: 10px;
+    margin: 0 3px;
+    border-radius: 50%;
+    border: 2px solid currentColor;
+  }
+  .crypto .cc-steps li.now .dot {
+    background: #2775ca;
+    border-color: #2775ca;
+    animation: ccpulse 1.2s ease-in-out infinite;
+  }
+  @keyframes ccpulse {
+    50% {
+      transform: scale(1.35);
+    }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .crypto .cc-steps li.now .dot {
+      animation: none;
+    }
   }
   .pay-note {
     flex-basis: 100%;

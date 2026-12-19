@@ -76,16 +76,25 @@ const TermsPage = () => {
                   those payments.
                 </li>
                 <li>
-                  <b>Paid up front through WorkHive:</b> the client pays the whole price through Razorpay before work starts, and WorkHive holds it. The
+                  <b>Paid up front through WorkHive:</b> the client pays the whole price before work starts, through Razorpay or in crypto (USDC) through Coinbase, and WorkHive holds it. The
                   freelancer's advance (10 to 50%, set in their proposal) is released to them as soon as the payment is confirmed. The rest is released when the
                   client approves the work, or automatically 7 days after the work is delivered if the client hasn't approved it or asked for changes. The final
                   files the freelancer uploads as links open for the client once the rest is released.
                 </li>
                 <li>
                   Before the work is delivered, the client can call the project off and get back everything except the advance. Until the rest is released, the
-                  freelancer can refund the client in full, advance included. Refunds go back through Razorpay to the original payment method.
+                  freelancer can refund the client in full, advance included. Refunds go back the way the client paid: through Razorpay to the original payment method, or in USDC through Coinbase.
                 </li>
-                <li>Payments run in Razorpay's test mode, and releases are recorded on WorkHive; they aren't paid out to a bank account.</li>
+                <li>
+                  <b>Disputes:</b> after the work is delivered and before the rest is released, either side can open a dispute and say what's wrong. The held
+                  part is then frozen: nothing is released or refunded and the final files stay locked. Either side can offer a split, and if the other accepts,
+                  it's carried out. If they don't agree within 7 days, WorkHive's admin decides how the held part is split, after reading the delivery, the
+                  dispute and their messages about the job. The advance isn't part of a dispute. The decision and its reason are shown to both sides.
+                </li>
+                <li>
+                  Payments run in test mode: Razorpay's test mode, and Coinbase's developer sandbox for crypto, where no real crypto moves. Crypto is priced
+                  at a fixed demo rate. Releases are recorded on WorkHive; they aren't paid out to a bank account or wallet.
+                </li>
               </ul>
               <h3>Older projects (from before 19 Dec 2026)</h3>
               <ul>

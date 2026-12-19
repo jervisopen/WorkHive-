@@ -26,7 +26,8 @@ const RefundsPage = () => {
                 Before the work is delivered, the client can use <b>Call off the project</b> and gets back everything except the freelancer's advance, which
                 stays with the freelancer. Until the rest of the payment is released, the freelancer can use <b>Call off and refund in full</b>, which returns
                 everything, advance included. Once the client approves the work, or 7 days after delivery with no answer, the payment is released and can't be
-                refunded here. Refunds go back through Razorpay to the original payment method; banks usually take 5 to 7 working days after Razorpay processes
+                refunded here. If there's a disagreement after delivery, either side can open a dispute instead: the two of them can agree a split, or WorkHive
+                decides after 7 days, and the client's part is refunded. Crypto payments are refunded in USDC through Coinbase's sandbox straight away. Other refunds go back through Razorpay to the original payment method; banks usually take 5 to 7 working days after Razorpay processes
                 them.
               </p>
               <h3>Hired without paying through WorkHive</h3>
