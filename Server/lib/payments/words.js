@@ -26,6 +26,10 @@ const moneyWordsRaw = ({ m, payment, provider, side, freelancerName = 'the freel
             return you ? "The client's payment didn't go through." : "The payment didn't go through. Nothing was charged, or your bank will return it.";
         case 'paid_to_freelancer':
             return you ? `The client paid ${amt} into your ${P} account. ${P} settles it to your bank.` : `Paid ${amt} to ${freelancerName} through ${P}. WorkHive doesn't hold this money.`;
+        case 'collected':
+            return you
+                ? `The client paid ${amt} through ${P}. Payouts to freelancers aren't connected, so nothing is sent to your bank.`
+                : `Paid ${amt} through ${P}. Payouts to freelancers aren't connected, so it isn't passed on to ${freelancerName}.`;
         case 'held_by_provider':
             return you ? `The client paid. ${P} is holding your share (${share}) until the client approves the work.` : `Paid. ${P} is holding ${freelancerName}'s share (${share}) until you approve the work.`;
         case 'release_requested':
@@ -35,6 +39,7 @@ const moneyWordsRaw = ({ m, payment, provider, side, freelancerName = 'the freel
         case 'settled': {
             const ref = split && split.utr ? ` (bank reference ${split.utr})` : '';
             const on = split && split.settledAt ? ` on ${new Date(split.settledAt).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' })}` : '';
+            if (!ref) return you ? `${P} reports ${share} settled to your bank account${on}.` : `${P} reports it settled to ${freelancerName}'s bank account${on}.`;
             return you ? `${share} reached your bank account${on}${ref}.` : `Settled to ${freelancerName}'s bank account${on}.`;
         }
         case 'refund_pending':

@@ -39,7 +39,8 @@ vendorAccountSchema.index({ user: 1, provider: 1, mode: 1 }, { unique: true });
 // ---------------------------------------------------------------- milestones
 // Work and money are two separate fields, so "the work is approved" never reads as "you are paid".
 const WORK = ['not_started', 'in_progress', 'submitted', 'changes_requested', 'approved', 'cancelled'];
-const MONEY = ['unpaid', 'payment_pending', 'payment_failed', 'paid_to_freelancer', 'held_by_provider', 'release_requested',
+// collected: pay-in only, paid into WorkHive's own provider account in test mode; nothing is paid out
+const MONEY = ['unpaid', 'payment_pending', 'payment_failed', 'paid_to_freelancer', 'held_by_provider', 'collected', 'release_requested',
     'released', 'settled', 'refund_pending', 'refunded', 'partially_refunded', 'disputed'];
 const milestoneSchema = Schema({
     contract: { type: Id, ref: 'Contracts', required: true },
@@ -71,10 +72,10 @@ const paymentSchema = Schema({
     contract: { type: Id, ref: 'Contracts', required: true },
     milestone: { type: Id, ref: 'Milestone', required: true, index: true },
     payer: { type: Id, ref: 'Users', required: true },
-    payeeVendorAccount: { type: Id, ref: 'VendorAccount', required: true },
+    payeeVendorAccount: { type: Id, ref: 'VendorAccount', required: function () { return this.paymentMode !== 'p_collect'; } },
     provider: { type: String, required: true },
     mode: MODE,
-    paymentMode: { type: String, enum: ['f1_direct', 'd_split_hold'], required: true },
+    paymentMode: { type: String, enum: ['f1_direct', 'd_split_hold', 'p_collect'], required: true },
     onBehalfOf: String,            // F1: the freelancer's provider account the client pays into
     attempt: { type: Number, required: true },
     idempotencyKey: { type: String, required: true, unique: true },

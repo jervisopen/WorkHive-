@@ -4,6 +4,7 @@ const config = require('./config');
 
 const ADAPTERS = {
     fake: () => require('./fake'),
+    razorpay: () => require('./razorpay'),   // test keys only
 };
 
 const current = () => {

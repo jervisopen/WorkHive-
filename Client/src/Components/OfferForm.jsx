@@ -44,7 +44,7 @@ export default function OfferForm({ proposal, freelancerName, jobTitle, pay, onS
     const bad = rows.findIndex((r, i) => !r.title.trim() || !parsed[i]);
     if (bad >= 0) return setError(`Give milestone ${bad + 1} a title and a price.`);
     const over = parsed.findIndex((p) => p > pay.maxMilestone);
-    if (over >= 0) return setError(`Milestone ${over + 1} is over ${rupees(pay.maxMilestone)}, the most one milestone can be while payments are being tested.`);
+    if (over >= 0) return setError(`Milestone ${over + 1} is over ${rupees(pay.maxMilestone)}, the most one milestone can be.`);
     if (left !== 0) return setError(`The milestones add up to ${rupees(sum)}, but the proposal is for ${rupees(total)}. Make them add up exactly.`);
     setError("");
     await onSend({ proposal: proposal._id, milestones: rows.map((r) => ({ title: r.title.trim(), amount: r.amount })), terms: { scope: scope.trim() } });
@@ -55,10 +55,11 @@ export default function OfferForm({ proposal, freelancerName, jobTitle, pay, onS
       <h4 id={`${uid}-h`}>Offer to {freelancerName}, paid by milestone</h4>
       <p className="hint">
         Split the {rupees(total)} into milestones. After {freelancerName} accepts, you pay each milestone through {pay.providerName}
-        {pay.model === "f1_direct"
-          ? `, straight into ${freelancerName}'s own account there.`
-          : `, which holds ${freelancerName}'s share until you approve that milestone's work.`}{" "}
-        WorkHive never holds the money.
+        {pay.model === "p_collect"
+          ? `'s checkout. Payouts to freelancers aren't connected, so payments aren't passed on to ${freelancerName}.`
+          : pay.model === "f1_direct"
+          ? `, straight into ${freelancerName}'s own account there. WorkHive never holds the money.`
+          : `, which holds ${freelancerName}'s share until you approve that milestone's work. WorkHive never holds the money.`}
       </p>
       {pay.testMoney && <p className="test-note">Test payments: nothing real is charged or paid out.</p>}
 

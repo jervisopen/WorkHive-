@@ -12,6 +12,17 @@ import ActionButton from "./ActionButton";
 import MessageButton from "./MessageButton";
 import { Confirm, On, nameOf } from "./ProjectCard";
 
+// Razorpay's checkout script, loaded once, only when someone pays
+const loadScript = (src) =>
+  new Promise((ok, no) => {
+    if (window.Razorpay) return ok();
+    const s = document.createElement("script");
+    s.src = src;
+    s.onload = ok;
+    s.onerror = no;
+    document.body.appendChild(s);
+  });
+
 const CONTRACT = {
   offered: { label: "Offer waiting", tone: "wait" },
   active: { label: "In progress", tone: "wait" },
@@ -19,11 +30,11 @@ const CONTRACT = {
   cancelled: { label: "Offer ended", tone: "off" },
 };
 const MONEY_TONE = {
-  unpaid: "", payment_pending: "wait", payment_failed: "bad", paid_to_freelancer: "ok", held_by_provider: "ok", release_requested: "wait",
+  unpaid: "", payment_pending: "wait", payment_failed: "bad", paid_to_freelancer: "ok", held_by_provider: "ok", collected: "ok", release_requested: "wait",
   released: "ok", settled: "done", refund_pending: "wait", refunded: "off", partially_refunded: "off", disputed: "bad",
 };
 const MONEY_LABEL = {
-  unpaid: "Not paid", payment_pending: "Being confirmed", payment_failed: "Payment failed", paid_to_freelancer: "Paid", held_by_provider: "Paid, held",
+  unpaid: "Not paid", payment_pending: "Being confirmed", payment_failed: "Payment failed", paid_to_freelancer: "Paid", held_by_provider: "Paid, held", collected: "Paid",
   release_requested: "Release requested", released: "Released", settled: "In the bank", refund_pending: "Refund pending", refunded: "Refunded",
   partially_refunded: "Part refunded", disputed: "Disputed",
 };
@@ -58,7 +69,7 @@ export default function MilestoneProject({ c: listed, side, pay, onChanged }) {
     load();
   }, [load, listed.updatedAt]);
   useEffect(() => {
-    if (side === "freelancer" && v && v.status === "offered") loadVendor();
+    if (side === "freelancer" && v && v.status === "offered" && v.paymentMode !== "p_collect") loadVendor();
   }, [side, v, loadVendor]);
 
   // one action at a time; afterwards the card shows what the server now has
@@ -68,6 +79,7 @@ export default function MilestoneProject({ c: listed, side, pay, onChanged }) {
     const r = await fn();
     setBusy(null);
     if (r.ok && r.data && r.data.milestones) setV(r.data);
+    if (r.ok && r.okText) okText = r.okText;
     else if (r.ok || r.status === 409) await load();
     if (!r.ok) setMsg({ tone: "bad", text: r.error });
     else if (okText) setMsg({ tone: "ok", text: cap(typeof okText === "function" ? okText(r) : okText) });
@@ -90,7 +102,8 @@ export default function MilestoneProject({ c: listed, side, pay, onChanged }) {
   const held = v.paymentMode === "d_split_hold";
   const yours = isYourTurn(v, side, vendor);
   const pct = v.feeSchedule ? v.feeSchedule.commissionBps / 100 : 0;
-  const testMode = v.providerMode === "test";
+  // the "test money" wording is for the internal test provider, which only runs locally
+  const testMode = v.providerMode === "test" && v.provider === "fake";
 
   return (
     <Card as="li" className={`contract fl-card ms-card${yours ? " yours" : ""}`} aria-labelledby={headId}>
@@ -129,21 +142,27 @@ export default function MilestoneProject({ c: listed, side, pay, onChanged }) {
             <dt>Price</dt>
             <dd>{rupees(v.totals.price)}</dd>
           </div>
-          <div>
-            <dt>WorkHive's fee ({pct}%)</dt>
-            <dd>{rupees(v.totals.commission)}</dd>
-          </div>
-          <div>
-            <dt>{side === "freelancer" ? "You receive" : `${otherName} receives`}</dt>
-            <dd>{rupees(v.totals.freelancerGross)}</dd>
-          </div>
+          {v.paymentMode !== "p_collect" && (
+            <>
+              <div>
+                <dt>WorkHive's fee ({pct}%)</dt>
+                <dd>{rupees(v.totals.commission)}</dd>
+              </div>
+              <div>
+                <dt>{side === "freelancer" ? "You receive" : `${otherName} receives`}</dt>
+                <dd>{rupees(v.totals.freelancerGross)}</dd>
+              </div>
+            </>
+          )}
           <div>
             <dt>Milestones</dt>
             <dd>{v.milestones.length}</dd>
           </div>
         </dl>
         <p className="hint">
-          {held
+          {v.paymentMode === "p_collect"
+            ? `Each milestone is paid through ${P}'s checkout. Payouts to freelancers aren't connected, so payments aren't passed on to ${side === "freelancer" ? "you" : otherName}.`
+            : held
             ? `Each milestone is paid through ${P}, which holds ${side === "freelancer" ? "your" : `${otherName}'s`} share until ${side === "client" ? "you approve" : "the client approves"} the work. WorkHive never holds the money. The fee comes out of the freelancer's share; ${P}'s own charges show once it reports them.`
             : `Each milestone is paid through ${P} straight into the freelancer's own account there. WorkHive never holds the money.`}
           {testMode ? " These are test payments: nothing real is charged or paid out." : ""}
@@ -196,17 +215,19 @@ const isYourTurn = (v, side, vendor) => {
   return v.milestones.some((m) =>
     side === "client"
       ? (PAYABLE.includes(m.moneyStatus) && m.workStatus !== "cancelled" && v.milestones.filter((x) => x.seq < m.seq).every((x) => x.moneyStatus !== "unpaid")) || m.workStatus === "submitted"
-      : ["in_progress", "changes_requested"].includes(m.workStatus) || (m.workStatus === "not_started" && ["held_by_provider", "paid_to_freelancer"].includes(m.moneyStatus))
+      : ["in_progress", "changes_requested"].includes(m.workStatus) || (m.workStatus === "not_started" && ["held_by_provider", "paid_to_freelancer", "collected"].includes(m.moneyStatus))
   );
 };
 
 // ---------------------------------------------------------------- the offer, before anyone pays
 function Offer({ v, side, otherName, vendor, P, busy, act, post, loadVendor, testMode }) {
+  // pay-in only: nothing is paid out, so the freelancer needs no payout account
+  const collect = v.paymentMode === "p_collect";
   if (side === "client")
     return (
       <>
         <p className="say">
-          <FiClock aria-hidden /> Waiting for {otherName} to accept. Before they can, they set up a payment account with {P}.
+          <FiClock aria-hidden /> Waiting for {otherName} to accept.{collect ? "" : ` Before they can, they set up a payment account with ${P}.`}
         </p>
         <MilestonePreview v={v} side={side} />
         <div className="actions">
@@ -214,7 +235,7 @@ function Offer({ v, side, otherName, vendor, P, busy, act, post, loadVendor, tes
         </div>
       </>
     );
-  const ready = vendor && vendor.status === "active";
+  const ready = collect || (vendor && vendor.status === "active");
   return (
     <>
       <p className="say">{ready ? "Read the offer. If it's right, accept it." : `Read the offer. If it's right, set up a payment account with ${P}, then accept it.`}</p>
@@ -225,12 +246,16 @@ function Offer({ v, side, otherName, vendor, P, busy, act, post, loadVendor, tes
         </div>
       )}
       <MilestonePreview v={v} side={side} />
-      <PayoutSetup vendor={vendor} P={P} busy={busy} act={act} post={post} loadVendor={loadVendor} testMode={testMode} />
+      {!collect && <PayoutSetup vendor={vendor} P={P} busy={busy} act={act} post={post} loadVendor={loadVendor} testMode={testMode} provider={v.provider} />}
       <div className="actions">
         <Confirm
           label="Accept the offer"
           icon={<FiCheck aria-hidden />}
-          question={`Accept ${v.milestones.length} milestone${v.milestones.length === 1 ? "" : "s"} for ${rupees(v.totals.price)}, with WorkHive's fee of ${rupees(v.totals.commission)} from your share?`}
+          question={
+            collect
+              ? `Accept ${v.milestones.length} milestone${v.milestones.length === 1 ? "" : "s"} for ${rupees(v.totals.price)}? Payouts to freelancers aren't connected, so these payments won't reach your bank.`
+              : `Accept ${v.milestones.length} milestone${v.milestones.length === 1 ? "" : "s"} for ${rupees(v.totals.price)}, with WorkHive's fee of ${rupees(v.totals.commission)} from your share?`
+          }
           yes="Accept"
           k="accept"
           run={() => act("accept", () => post(`/payments/contracts/${v._id}/accept`, { termsHash: v.terms.hash }), "Offer accepted. The client can pay the first milestone now.")}
@@ -254,7 +279,7 @@ function MilestonePreview({ v, side }) {
           <span className="t">{m.title}</span>
           <span className="a">
             {rupees(m.amount)}
-            {side === "freelancer" && <small> · you receive {rupees(m.freelancerShare)}</small>}
+            {side === "freelancer" && v.paymentMode !== "p_collect" && <small> · you receive {rupees(m.freelancerShare)}</small>}
           </span>
         </li>
       ))}
@@ -264,7 +289,74 @@ function MilestonePreview({ v, side }) {
 
 // The freelancer's account at the payment provider: the provider does the identity and bank checks
 // on its own pages; WorkHive keeps only the account's status and the last digits it reports.
-function PayoutSetup({ vendor, P, busy, act, post, loadVendor, testMode }) {
+// Razorpay Route needs the payout details from us (it has no onboarding pages of its own for a
+// linked account). They go to Razorpay in one request and aren't stored by WorkHive.
+const PAYOUT_FIELDS = [
+  { k: "legalName", label: "Full name, as on your bank account", type: "text", auto: "name" },
+  { k: "email", label: "Email", type: "email", auto: "email" },
+  { k: "phone", label: "Mobile number", type: "tel", auto: "tel-national", inputMode: "numeric" },
+  { k: "accountNumber", label: "Bank account number", type: "text", auto: "off", inputMode: "numeric" },
+  { k: "ifsc", label: "IFSC", type: "text", auto: "off" },
+];
+function RazorpayPayoutForm({ P, busy, act, post, after }) {
+  const id = useId();
+  const [f, setF] = useState({ legalName: "", email: "", phone: "", accountNumber: "", ifsc: "" });
+  const [problems, setProblems] = useState({});
+  const refs = useRef({});
+  const submit = (e) => {
+    e.preventDefault();
+    act("vendor", async () => {
+      const r = await post("/payments/vendor", { details: f });
+      if (!r.ok && r.data && r.data.problems) {
+        setProblems(r.data.problems);
+        const first = PAYOUT_FIELDS.find((x) => r.data.problems[x.k]);
+        if (first && refs.current[first.k]) requestAnimationFrame(() => refs.current[first.k].focus());
+      }
+      return after(r);
+    }, "Your payout account is set up.");
+  };
+  return (
+    <form onSubmit={submit} noValidate className="payout-form">
+      <p className="c-head">Set up payouts with {P}</p>
+      <p className="hint">{P} pays your share into this bank account. WorkHive sends these details to {P} and keeps only the last two digits of the account.</p>
+      <p className="hint">Payments are processed in Razorpay test mode.</p>
+      <div className="pf-grid">
+        {PAYOUT_FIELDS.map((x) => (
+          <div className="fl-field" key={x.k} data-invalid={problems[x.k] ? true : undefined}>
+            <label htmlFor={`${id}-${x.k}`}>{x.label}</label>
+            <input
+              id={`${id}-${x.k}`}
+              ref={(el) => (refs.current[x.k] = el)}
+              type={x.type}
+              autoComplete={x.auto}
+              inputMode={x.inputMode}
+              spellCheck={false}
+              value={f[x.k]}
+              onChange={(e) => {
+                setF({ ...f, [x.k]: e.target.value });
+                if (problems[x.k]) setProblems({ ...problems, [x.k]: undefined });
+              }}
+              aria-invalid={!!problems[x.k]}
+              aria-describedby={problems[x.k] ? `${id}-${x.k}-err` : undefined}
+            />
+            {problems[x.k] && (
+              <span className="fl-error" id={`${id}-${x.k}-err`}>
+                {problems[x.k]}
+              </span>
+            )}
+          </div>
+        ))}
+      </div>
+      <div className="row">
+        <ActionButton type="submit" busy={busy === "vendor"} busyLabel="Setting up" disabled={!!busy}>
+          Set up payouts
+        </ActionButton>
+      </div>
+    </form>
+  );
+}
+
+function PayoutSetup({ vendor, P, busy, act, post, loadVendor, testMode, provider }) {
   if (vendor === undefined) return <p className="hint">Checking your payment account…</p>;
   if (vendor && vendor.status === "active")
     return (
@@ -278,7 +370,9 @@ function PayoutSetup({ vendor, P, busy, act, post, loadVendor, testMode }) {
   };
   return (
     <div className="callout payout">
-      {!vendor ? (
+      {!vendor && provider === "razorpay" ? (
+        <RazorpayPayoutForm P={P} busy={busy} act={act} post={post} after={after} />
+      ) : !vendor ? (
         <>
           <p className="c-head">Set up payments with {P}</p>
           <p className="hint">{cap(`${P} checks your identity and bank account on its own pages. WorkHive never sees your full bank details; it keeps only your account's status.`)}</p>
@@ -328,15 +422,51 @@ function Milestone({ m, v, side, otherName, flName, P, busy, act, post, openChec
   const live = pays.find((p) => ["captured", "refunded", "partially_refunded"].includes(p.status)) || pays[pays.length - 1];
   const refund = v.refunds.filter((r) => r.milestone === m._id).slice(-1)[0];
   const isOpen = checkout && checkout.milestoneId === m._id;
-  const done = m.workStatus === "approved" && ["settled", "paid_to_freelancer"].includes(m.moneyStatus);
+  const done = m.workStatus === "approved" && ["settled", "paid_to_freelancer", "collected"].includes(m.moneyStatus);
   const held = v.paymentMode === "d_split_hold";
 
   const startPay = () =>
     act(k("pay"), async () => {
       const r = await post(path("pay"));
-      if (r.ok) openCheckout({ milestoneId: m._id, ...r.data });
+      if (!r.ok) return { ...r, data: null };
+      const co = r.data.checkout;
+      if (co && co.provider === "razorpay") return payWithRazorpay(r.data);
+      openCheckout({ milestoneId: m._id, ...r.data });
       return { ...r, data: null };
     });
+  // Razorpay's own checkout window. Its answer goes to the server, which checks the signature against
+  // the order it stored and asks Razorpay for the payment; only that changes the milestone.
+  const payWithRazorpay = async (start) => {
+    try {
+      await loadScript("https://checkout.razorpay.com/v1/checkout.js");
+    } catch (e) {
+      return { ok: false, error: "Razorpay's checkout didn't load. Check your connection and try again." };
+    }
+    const co = start.checkout;
+    const answer = await new Promise((resolve) => {
+      const rz = new window.Razorpay({
+        key: co.keyId,
+        amount: co.amount,
+        currency: co.currency || "INR",
+        name: "WorkHive",
+        description: `${v.title}: ${m.title}`,
+        order_id: co.orderId,
+        theme: { color: "#ffc247" },
+        handler: (resp) => resolve({ paid: resp }),
+        modal: { ondismiss: () => resolve({ closed: true }) },
+      });
+      rz.on("payment.failed", (resp) => resolve({ failed: (resp && resp.error && resp.error.description) || "The payment didn't go through." }));
+      rz.open();
+    });
+    if (answer.paid) {
+      const r = await post(path("confirm"), { providerOrderId: start.providerOrderId, params: answer.paid });
+      return r.ok ? { ...r, data: r.data && r.data.milestones ? r.data : null, okText: "Paid. Razorpay confirmed the payment." } : r;
+    }
+    // a failed attempt or a closed window: ask the server what Razorpay has, so the card is current
+    await post(path("resync"));
+    if (answer.failed) return { ok: false, error: `${answer.failed} Nothing was taken; you can try again.` };
+    return { ok: true, data: null };
+  };
 
   return (
     <li className={`ms${done ? " fin" : ""}`} aria-labelledby={`${id}-t`}>
@@ -397,12 +527,15 @@ function Milestone({ m, v, side, otherName, flName, P, busy, act, post, openChec
               {m.moneyStatus === "payment_failed" ? "Try paying again" : "Pay"} {rupees(m.amount)}
             </ActionButton>
           )}
+          {side === "client" && PAYABLE.includes(m.moneyStatus) && m.workStatus !== "cancelled" && v.provider === "razorpay" && (
+            <p className="pay-note">Payments are processed in Razorpay test mode.</p>
+          )}
           {side === "client" && m.moneyStatus === "payment_pending" && (
             <ActionButton className="fl-btn fl-btn-line" busy={busy === k("pay")} busyLabel="Opening the checkout" disabled={!!busy} onClick={startPay}>
               Back to the checkout
             </ActionButton>
           )}
-          {side === "freelancer" && m.workStatus === "not_started" && ["held_by_provider", "paid_to_freelancer"].includes(m.moneyStatus) && (
+          {side === "freelancer" && m.workStatus === "not_started" && ["held_by_provider", "paid_to_freelancer", "collected"].includes(m.moneyStatus) && (
             <ActionButton busy={busy === k("start")} busyLabel="Starting" disabled={!!busy} onClick={() => act(k("start"), () => post(path("start")), "Started. Submit the work when it's ready.")}>
               Start this milestone
             </ActionButton>
@@ -782,6 +915,26 @@ const Card = styled.li`
   .payout {
     display: grid;
     gap: 8px;
+  }
+  .payout-form {
+    display: grid;
+    gap: 10px;
+  }
+  .pf-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 10px 14px;
+  }
+  @media (max-width: 560px) {
+    .pf-grid {
+      grid-template-columns: 1fr;
+    }
+  }
+  .pay-note {
+    flex-basis: 100%;
+    margin: 0;
+    color: var(--fl-ink-3);
+    font-size: 0.85rem;
   }
   .checkout {
     display: grid;

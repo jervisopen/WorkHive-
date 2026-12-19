@@ -47,7 +47,7 @@ const contractSchema = new mongoose.Schema({
     // ---- milestone payments (flow 'managed', lib/payments; only while PAYMENTS_MODE is on) ----
     // offered -> active (both accepted) -> completed, or offered -> cancelled. Money lives on the
     // milestones and payments, never on the contract.
-    paymentMode: { type: String, enum: ['f1_direct', 'd_split_hold'] },
+    paymentMode: { type: String, enum: ['f1_direct', 'd_split_hold', 'p_collect'] },
     provider: String,
     providerMode: { type: String, enum: ['test', 'live'] },
     terms: {

@@ -28,7 +28,7 @@ router.post('/webhooks/:provider', express.raw({ type: '*/*', limit: MAX }), asy
             return res.status(401).json({ error: 'Bad signature.' });
         }
         let events;
-        try { events = a.parseWebhook(raw); } catch (e) { return res.status(400).json({ error: 'Unreadable event.' }); }
+        try { events = a.parseWebhook(raw, req.headers); } catch (e) { return res.status(400).json({ error: 'Unreadable event.' }); }
         let failed = false;
         for (const ev of events) {
             if (ev.livemode === true && config.moneyMode() !== 'live') continue;   // a live event never touches test records

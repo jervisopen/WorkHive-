@@ -20,10 +20,14 @@ const fail = (res, status, error, extra) => res.status(status).json({ error, ...
 const meta = (req) => ({ ip: String(req.headers['x-forwarded-for'] || req.ip || '').split(',')[0].trim(), ua: String(req.get('user-agent') || '').slice(0, 200) });
 
 const wrap = (fn) => (req, res) => Promise.resolve(fn(req, res)).catch((err) => {
-    if (err && err.refusal) return fail(res, err.status, err.message, err.code ? { code: err.code } : undefined);
+    if (err && err.refusal) return fail(res, err.status, err.message, { ...(err.code ? { code: err.code } : {}), ...(err.problems ? { problems: err.problems } : {}) });
     if (err && err.provider) {
-        console.log('payments provider error', req.method, req.path, err.message);
-        return fail(res, err.status === 409 ? 409 : 502, err.status === 409 ? err.message : "The payment provider didn't answer properly. Nothing was changed; try again in a minute.");
+        console.log('payments provider error', req.method, req.path, err.status, err.message);
+        if (err.problems) return fail(res, 422, err.message, { problems: err.problems });
+        if (err.status === 409) return fail(res, 409, err.message);
+        // the provider turned the request down (a bad bank detail, say): say what it said
+        if (err.status >= 400 && err.status < 500 && err.status !== 401 && err.status !== 429) return fail(res, 422, `${providerName(config.provider())} didn't accept this: ${String(err.message).slice(0, 200)}`);
+        return fail(res, 502, "The payment provider didn't answer properly. Nothing was changed; try again in a minute.");
     }
     console.log('payments error', req.method, req.path, err && err.message);
     return fail(res, 500, 'Something went wrong on our side. Please try again.');
@@ -44,7 +48,7 @@ const limit = (req, res, next) => {
 // ------------------------------------------------------------------ is it on? (always answers)
 router.get('/payments/status', (req, res) => {
     if (!config.on()) return res.json({ on: false });
-    res.json({ on: true, mode: config.mode(), provider: config.provider(), providerName: providerName(config.provider()), model: config.model(), commissionBps: config.commissionBps(), maxMilestone: config.maxMilestonePaise(), testMoney: true });
+    res.json({ on: true, mode: config.mode(), provider: config.provider(), providerName: providerName(config.provider()), model: config.model(), commissionBps: config.commissionBps(), maxMilestone: config.maxMilestonePaise(), testMoney: config.mode() === 'fake' });
 });
 
 router.use('/payments', (req, res, next) => (config.on() ? next() : fail(res, 404, 'Payments are switched off.', { code: 'payments_off' })));
@@ -93,7 +97,7 @@ const contractView = async (c, role) => {
         _id: c._id, title: c.title, status: c.status, role, paymentMode: c.paymentMode, provider: c.provider, providerName: providerName(c.provider), providerMode: c.providerMode,
         client: c.client, freelancer: c.freelancer, terms: c.terms, feeSchedule: c.feeSchedule, totals: c.totals,
         acceptance: { client: c.acceptance && c.acceptance.client ? c.acceptance.client.at : null, freelancer: c.acceptance && c.acceptance.freelancer ? c.acceptance.freelancer.at : null },
-        freelancerPaymentsReady: Boolean(vendor && vendor.status === 'active'),
+        freelancerPaymentsReady: !config.needsVendor(c.paymentMode) || Boolean(vendor && vendor.status === 'active'),
         milestones: ms.map((m) => {
             const payment = m.activePayment ? pays.find((p) => String(p._id) === String(m.activePayment)) : null;
             return {
@@ -120,7 +124,7 @@ router.get('/payments/vendor', authenticate, wrap(async (req, res) => {
 }));
 router.post('/payments/vendor', authenticate, limit, wrap(async (req, res) => {
     if (req.rootUser.role && req.rootUser.role !== 'freelancer') return fail(res, 403, 'Only freelancer accounts set up payments.');
-    res.json({ vendor: vendorView(await svc.setUpVendor(req.userId)) });
+    res.json({ vendor: vendorView(await svc.setUpVendor(req.userId, (req.body && req.body.details) || {})) });
 }));
 
 // ------------------------------------------------------------------ offers

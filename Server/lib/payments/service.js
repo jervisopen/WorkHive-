@@ -29,12 +29,18 @@ const VENDOR_STALE_MS = 24 * 3600 * 1000;
 // ------------------------------------------------------------------ the freelancer's provider account
 const vendorFor = (userId) => VendorAccount.findOne({ user: userId, provider: config.provider(), mode: config.moneyMode() });
 
-const setUpVendor = async (userId) => {
+// `details` are the payout details a provider without its own onboarding pages needs (Razorpay
+// Route: name, email, phone, bank account). They go straight to the provider and are not stored here.
+const setUpVendor = async (userId, details) => {
     const a = adapter();
     const existing = await vendorFor(userId);
     if (existing) return existing;
-    const kind = config.model() === 'f1_direct' ? 'partner_submerchant' : 'child_merchant';
-    const v = await callProvider('createVendor', `vendor:${userId}:${a.id}:${config.moneyMode()}`, () => a.createVendor({ userId, kind, idempotencyKey: `vendor:${userId}:${a.id}` }));
+    const kind = a.id === 'razorpay' ? 'linked_account' : config.model() === 'f1_direct' ? 'partner_submerchant' : 'child_merchant';
+    if (a.vendorDetails) {
+        const { problems } = a.vendorDetails(details);
+        if (Object.keys(problems).length) throw Object.assign(new Refusal(422, 'Check your payout details.', 'bad_details'), { problems });
+    }
+    const v = await callProvider('createVendor', `vendor:${userId}:${a.id}:${config.moneyMode()}`, () => a.createVendor({ userId, kind, details, idempotencyKey: `vendor:${userId}:${a.id}` }));
     try {
         const doc = await VendorAccount.create({ user: userId, provider: a.id, mode: config.moneyMode(), kind, providerAccountId: v.providerAccountId, status: 'submitted', onboardingUrl: v.onboardingUrl || null, history: [{ at: new Date(), from: 'not_started', to: 'submitted', source: 'created' }] });
         await audit({ actor: userActor(userId, 'freelancer'), action: 'vendor.created', target: { type: 'vendor', id: String(doc._id) } });
@@ -117,7 +123,7 @@ const createOffer = async ({ client, proposalId, milestones, terms, meta }) => {
 const acceptOffer = async ({ c, userId, termsHashSeen, meta }) => {
     if (c.status !== 'offered') no(409, 'This offer is no longer open.');
     if (termsHashSeen !== c.terms.hash) no(409, 'The offer changed since you opened it. Refresh and read it again.', 'terms_changed');
-    await requireActiveVendor(userId);
+    if (config.needsVendor(c.paymentMode)) await requireActiveVendor(userId);
     const r = await Contract.updateOne({ _id: c._id, status: 'offered' }, { $set: { status: 'active', 'acceptance.freelancer': { at: new Date(), ip: meta.ip, ua: meta.ua, termsHash: c.terms.hash } }, $push: { events: { by: 'freelancer', type: 'accepted', note: 'Offer accepted' } } });
     if (!r.modifiedCount) no(409, 'This offer is no longer open.');
     await audit({ actor: userActor(userId, 'freelancer'), action: 'contract.accepted', target: { type: 'contract', id: String(c._id) } });
@@ -155,7 +161,7 @@ const startPayment = async ({ c, m: m0, userId }) => {
         m = await Milestone.findById(m._id).lean();
     }
     if (!PAYABLE.includes(m.moneyStatus)) no(409, m.moneyStatus === 'payment_pending' ? 'A payment for this milestone is already being confirmed. Don\'t pay again.' : 'This milestone is already paid.', 'not_payable');
-    const vendor = await requireActiveVendor(c.freelancer);
+    const vendor = config.needsVendor(c.paymentMode) ? await requireActiveVendor(c.freelancer) : null;
 
     // only one request at a time may open a checkout; the others get the one it opens
     const now = new Date();
@@ -182,7 +188,7 @@ const openCheckout = async ({ a, c, m, userId, vendor }) => {
     let pay;
     try {
         pay = await Payment.create({
-            contract: c._id, milestone: m._id, payer: userId, payeeVendorAccount: vendor._id, provider: a.id, mode: config.moneyMode(), paymentMode: c.paymentMode,
+            contract: c._id, milestone: m._id, payer: userId, payeeVendorAccount: vendor ? vendor._id : undefined, provider: a.id, mode: config.moneyMode(), paymentMode: c.paymentMode,
             onBehalfOf: c.paymentMode === 'f1_direct' ? vendor.providerAccountId : undefined,
             attempt, idempotencyKey: key, amount: m.amount, splits, expiresAt: new Date(Date.now() + ORDER_TTL_MS),
         });
@@ -255,7 +261,7 @@ const work = async (m, from, set, actor, action, extra = {}) => {
     await audit({ actor, action, target: { type: 'milestone', id: String(m._id) }, before: { workStatus: m.workStatus }, after: set });
 };
 
-const PAID = ['paid_to_freelancer', 'held_by_provider'];
+const PAID = ['paid_to_freelancer', 'held_by_provider', 'collected'];
 
 const startWork = ({ c, m, userId }) => work(m, ['not_started'], { workStatus: 'in_progress' }, userActor(userId, 'freelancer'), 'milestone.started',
     c.terms.startRule === 'fund_then_work' ? { filter: { moneyStatus: { $in: PAID } }, why: "Don't start yet: the client hasn't paid this milestone." } : {});
@@ -277,8 +283,10 @@ const approve = async ({ c, m, userId }) => {
 const requestRelease = async ({ m, actor }) => {
     const a = adapter();
     if (m.workStatus !== 'approved') no(409, 'Only approved work can be released.');
-    const pay = await Payment.findById(m.activePayment).lean();
-    if (!pay || !pay.splits[0] || !pay.splits[0].providerSplitId) no(409, 'There is no held payment to release.');
+    let pay = await Payment.findById(m.activePayment).lean();
+    // the held transfer may not have been fetched yet (Razorpay makes it just after the capture)
+    if (pay && pay.splits[0] && !pay.splits[0].providerSplitId) { await resyncPayment(pay, 'release'); pay = await Payment.findById(m.activePayment).lean(); }
+    if (!pay || !pay.splits[0] || !pay.splits[0].providerSplitId) no(409, 'There is no held payment to release yet. Wait a minute and try again.');
     // nothing may be released while a refund or dispute is open
     const r = await Milestone.updateOne({ _id: m._id, moneyStatus: 'held_by_provider' }, { $set: { moneyStatus: 'release_requested' }, $inc: { version: 1 } });
     if (r.modifiedCount) {
@@ -295,6 +303,12 @@ const requestRelease = async ({ m, actor }) => {
 const canRefund = (c, m, role) => {
     if (c.paymentMode === 'd_split_hold') {
         if (m.moneyStatus !== 'held_by_provider') return 'Only a payment the provider is still holding can be refunded here.';
+        if (role === 'client' && !['not_started', 'in_progress'].includes(m.workStatus)) return 'The work has been submitted, so only the freelancer can refund you now. Talk to them, or contact us.';
+        return null;
+    }
+    if (c.paymentMode === 'p_collect') {
+        if (m.moneyStatus !== 'collected') return 'Only a paid milestone can be refunded.';
+        if (m.workStatus === 'approved') return "This milestone's work is approved, so it can't be refunded here.";
         if (role === 'client' && !['not_started', 'in_progress'].includes(m.workStatus)) return 'The work has been submitted, so only the freelancer can refund you now. Talk to them, or contact us.';
         return null;
     }

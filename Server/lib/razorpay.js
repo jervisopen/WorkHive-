@@ -1,7 +1,7 @@
 // Razorpay over its REST API (no SDK). Docs checked 14 Dec 2026:
 // razorpay.com/docs/api/payments/route/* and .../web-integration/standard/integration-steps.
 //
-// Only OLDER escrow contracts use any of this (new projects take no payments through WorkHive).
+// Used by OLDER escrow contracts and, in test mode only, by milestone payments (lib/payments/razorpay.js).
 // Two separate things live here:
 //   Standard Checkout: an ordinary INR order on the merchant account the key belongs to (WorkHive),
 //     the checkout signature, fetching payments/orders, refunds, webhook signatures. The money
@@ -21,9 +21,9 @@ const env = () => ({
 });
 const configured = () => { const e = env(); return Boolean(e.keyId && e.keySecret); };
 
-const api = (method, path, data) => {
+const api = (method, path, data, headers) => {
     const e = env();
-    return axios({ method, url: e.base + path, data, auth: { username: e.keyId, password: e.keySecret }, timeout: 20000 })
+    return axios({ method, url: e.base + path, data, headers, auth: { username: e.keyId, password: e.keySecret }, timeout: 20000 })
         .then((r) => r.data)
         .catch((err) => {
             const d = err.response && err.response.data && err.response.data.error;
@@ -50,6 +50,11 @@ module.exports = {
     refund: (paymentId, amount, reverseTransfers) => api('post', `/v1/payments/${paymentId}/refund`, { amount, ...(reverseTransfers ? { reverse_all: true } : {}) }),
     fetchPayment: (paymentId) => api('get', `/v1/payments/${paymentId}`),
     fetchOrder: (orderId) => api('get', `/v1/orders/${orderId}`),
+    fetchRefund: (refundId) => api('get', `/v1/refunds/${refundId}`),
+    // Route linked account with its settlement bank account in one call (the composite API); the
+    // Idempotency-Key makes a repeat of the same request return the same account
+    createRouteAccount: (body, idempotencyKey) => api('post', '/v2/accounts', body, idempotencyKey ? { 'Idempotency-Key': idempotencyKey } : undefined),
+    fetchRouteAccount: (accountId) => api('get', `/v2/accounts/${accountId}`),
     orderPayments: (orderId) => api('get', `/v1/orders/${orderId}/payments`).then((r) => r.items || []),
 
     // checkout: hmac_sha256(order_id + "|" + payment_id, key_secret), using OUR stored order id.

@@ -17,6 +17,7 @@ const acct = {
     released: (p) => `released_to_vendor:${p.payeeVendorAccount}`,
     settled: (p) => `vendor_settled:${p.payeeVendorAccount}`,
     merchant: (p) => `paid_to_vendor_merchant:${p.payeeVendorAccount}`,
+    collected: (p) => `workhive_test_collections:${p.provider}`,   // pay-in only, test mode
     commission: 'workhive_revenue_commission',
     fee: 'provider_fee_expense',
     refunds: 'client_refunds',
@@ -87,15 +88,16 @@ const applyPaymentFact = async (fact, { by = 'provider_fact' } = {}) => {
             if (r.modifiedCount) {
                 applied.push('payment.captured');
                 const held = payment.paymentMode === 'd_split_hold';
-                const next = held ? 'held_by_provider' : 'paid_to_freelancer';
+                const collect = payment.paymentMode === 'p_collect';
+                const next = held ? 'held_by_provider' : collect ? 'collected' : 'paid_to_freelancer';
                 const mr = await setMilestone(m, PAYABLE, { moneyStatus: next, activePayment: payment._id }, session);
                 if (mr.modifiedCount) applied.push(`milestone.${next}`);
                 const base = { mode: payment.mode, provider: payment.provider, providerRef: fact.id, contract: payment.contract, milestone: payment.milestone };
                 await postJournal({
-                    ...base, journalId: `capture:${payment._id}`, source: { type: 'capture', id: String(payment._id) }, memo: held ? `Captured; ${payment.provider} holds the share` : `Captured on the freelancer's own ${payment.provider} account`,
+                    ...base, journalId: `capture:${payment._id}`, source: { type: 'capture', id: String(payment._id) }, memo: held ? `Captured; ${payment.provider} holds the share` : collect ? `Captured into WorkHive's ${payment.provider} test account; nothing paid out` : `Captured on the freelancer's own ${payment.provider} account`,
                     legs: held
                         ? [{ account: acct.clearing(payment), debit: payment.amount }, { account: acct.held(payment), credit: m.freelancerShare }, { account: acct.commission, credit: m.commission }]
-                        : [{ account: acct.clearing(payment), debit: payment.amount }, { account: acct.merchant(payment), credit: payment.amount }],
+                        : [{ account: acct.clearing(payment), debit: payment.amount }, { account: collect ? acct.collected(payment) : acct.merchant(payment), credit: payment.amount }],
                 }, session);
                 const fee = (fact.fee || 0);
                 if (held && fee > 0) {
@@ -119,7 +121,13 @@ const applyPaymentFact = async (fact, { by = 'provider_fact' } = {}) => {
         // the freelancer's share: released and settled, only as the provider reports
         if (payment.paymentMode === 'd_split_hold' && captured) {
             const f = (fact.splits || []).find((x) => x.providerAccountId === vendor.providerAccountId);
-            const now = await Payment.findById(payment._id).session(session || null).lean();
+            let now = await Payment.findById(payment._id).session(session || null).lean();
+            // some providers (Razorpay) create the held transfer a moment after the capture: fill it in
+            // once a later fetch shows it
+            if (f && f.providerSplitId && now.splits[0] && (now.splits[0].state === 'pending' || !now.splits[0].providerSplitId) && ['held', 'released', 'settled'].includes(f.state)) {
+                await Payment.updateOne({ _id: payment._id, 'splits.0.state': now.splits[0].state }, { $set: { 'splits.0.providerSplitId': f.providerSplitId, 'splits.0.state': 'held' } }, opt);
+                now = await Payment.findById(payment._id).session(session || null).lean();
+            }
             const s = now.splits[0];
             const base = { mode: payment.mode, provider: payment.provider, providerRef: f && f.providerSplitId, contract: payment.contract, milestone: payment.milestone };
             if (f && ['released', 'settled'].includes(f.state) && ['held', 'release_requested'].includes(s.state)) {
@@ -174,7 +182,7 @@ const applyRefundFact = async (fact, { by = 'provider_fact' } = {}) => {
                 contract: refund.contract, milestone: refund.milestone, memo: `${refund.provider} refunded the client`,
                 legs: held
                     ? [{ account: acct.held(payment), debit: refund.fromShare }, { account: acct.commission, debit: refund.fromCommission }, { account: acct.refunds, credit: refund.amount }]
-                    : [{ account: acct.merchant(payment), debit: refund.amount }, { account: acct.refunds, credit: refund.amount }],
+                    : [{ account: payment.paymentMode === 'p_collect' ? acct.collected(payment) : acct.merchant(payment), debit: refund.amount }, { account: acct.refunds, credit: refund.amount }],
             }, session);
             await audit({ actor: PROVIDER, action: 'refund.processed', target: { type: 'refund', id: String(refund._id) }, after: { by } }, session);
         } else if (fact.status === 'failed') {
@@ -208,7 +216,7 @@ const applyVendorFact = async (vendorAccount, fact) => {
 
 // --------------------------------------------------------------- finishing a contract
 // Complete once every milestone is approved (or cancelled) and its money is in a final state.
-const FINAL = { d_split_hold: ['settled', 'refunded', 'unpaid'], f1_direct: ['paid_to_freelancer', 'settled', 'refunded', 'unpaid'] };
+const FINAL = { d_split_hold: ['settled', 'refunded', 'unpaid'], f1_direct: ['paid_to_freelancer', 'settled', 'refunded', 'unpaid'], p_collect: ['collected', 'refunded', 'unpaid'] };
 const maybeComplete = async (contractId) => {
     const c = await Contract.findById(contractId).select('status paymentMode').lean();
     if (!c || c.status !== 'active') return false;
