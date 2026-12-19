@@ -1,0 +1,176 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <meta name="format-detection" content="telephone=no" />
+  <meta name="apple-mobile-web-app-title" content="WorkHive" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="default" />
+  <link rel="apple-touch-icon" href="%PUBLIC_URL%/icons/apple-touch-icon.png" />
+  <link rel="manifest" href="%PUBLIC_URL%/manifest.webmanifest" />
+  <meta name="theme-color" content="#100e24" />
+  <script>
+    /* Day or night before the first paint: the visitor's saved choice, else day. */
+    (function () {
+      var t = "light";
+      try {
+        if (localStorage.getItem("fl-theme") === "dark") t = "dark";
+      } catch (e) {}
+      document.documentElement.setAttribute("data-theme", t);
+      if (t === "light") document.querySelector('meta[name="theme-color"]').setAttribute("content", "#eef4ff");
+    })();
+  </script>
+  <meta name="description" content="WorkHive: find freelance work that fits your skills, or post a job and hire the right freelancer. Payments are held until the work is approved." />
+  <link rel="stylesheet" href="https://unpkg.com/aos@next/dist/aos.css" />
+  <link rel="icon" href="%PUBLIC_URL%/favicon.svg" type="image/svg+xml" />
+  <title>WorkHive</title>
+
+  <!--* Brand typeface (see DESIGN.md) -->
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Pixelify+Sans:wght@500;600;700&family=Bricolage+Grotesque:opsz,wght@12..96,600;12..96,700;12..96,800&family=Figtree:wght@400;500;600;700&family=Big+Shoulders+Text:wght@600;800&display=swap" rel="stylesheet">
+  <!-- Digits only, from Tiny5: Pixelify Sans draws 2, 3, 6 and 8 almost alike at small sizes (₹200 read as ₹800). -->
+  <link href="https://fonts.googleapis.com/css2?family=Tiny5&text=0123456789&display=swap" rel="stylesheet">
+
+  <!--* Fonts used in Main page-->
+
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=PT+Serif&display=swap" rel="stylesheet">
+
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Caveat:wght@500&display=swap" rel="stylesheet">
+
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Open+Sans:wght@300;700&display=swap" rel="stylesheet">
+
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Acme&display=swap" rel="stylesheet">
+
+  <link href="https://fonts.googleapis.com/css2?family=Andada+Pro&display=swap" rel="stylesheet">
+  <script src="https://kit.fontawesome.com/2550a92b94.js" crossorigin="anonymous"></script>
+
+  <!--* Fonts used in FindJobs module -->
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:wght@400;600&display=swap" rel="stylesheet">
+
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Noto+Serif+Georgian:wght@700&display=swap" rel="stylesheet">
+
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Poppins:wght@300&display=swap" rel="stylesheet">
+
+  <link rel='stylesheet' href='https://cdnjs.cloudflare.com/ajax/libs/twitter-bootstrap/4.5.0/css/bootstrap.min.css'>
+  <link rel='stylesheet' href='https://unicons.iconscout.com/release/v2.1.9/css/unicons.css'>
+  <!--* JQuery used in FindJobs module -->
+  <script src="https://code.jquery.com/jquery-3.6.1.js"></script>
+
+</head>
+
+<style>
+  /* Page-load spinner in the style of Apple's activity indicator: twelve
+     rounded spokes, each fading as the bright head moves clockwise. */
+  #preloader {
+    position: fixed;
+    inset: 0;
+    z-index: 9999;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    background: #100e24;
+    transition: opacity 220ms ease;
+  }
+  html[data-theme="light"] #preloader {
+    background: #eef4ff;
+  }
+  html[data-theme="light"] #preloader .spinner i {
+    background: #1b2140;
+  }
+  #preloader .spinner {
+    position: relative;
+    width: 36px;
+    height: 36px;
+  }
+  #preloader .spinner i {
+    position: absolute;
+    left: calc(50% - 1.75px);
+    top: 0;
+    width: 3.5px;
+    height: 10px;
+    border-radius: 2px;
+    background: #f6f0e4;
+    transform-origin: 1.75px 18px;
+    opacity: 0.14;
+    animation: fl-spoke 1s linear infinite;
+  }
+  #preloader .spinner i:nth-child(1) { transform: rotate(0deg); animation-delay: -1s; }
+  #preloader .spinner i:nth-child(2) { transform: rotate(30deg); animation-delay: -0.9167s; }
+  #preloader .spinner i:nth-child(3) { transform: rotate(60deg); animation-delay: -0.8333s; }
+  #preloader .spinner i:nth-child(4) { transform: rotate(90deg); animation-delay: -0.75s; }
+  #preloader .spinner i:nth-child(5) { transform: rotate(120deg); animation-delay: -0.6667s; }
+  #preloader .spinner i:nth-child(6) { transform: rotate(150deg); animation-delay: -0.5833s; }
+  #preloader .spinner i:nth-child(7) { transform: rotate(180deg); animation-delay: -0.5s; }
+  #preloader .spinner i:nth-child(8) { transform: rotate(210deg); animation-delay: -0.4167s; }
+  #preloader .spinner i:nth-child(9) { transform: rotate(240deg); animation-delay: -0.3333s; }
+  #preloader .spinner i:nth-child(10) { transform: rotate(270deg); animation-delay: -0.25s; }
+  #preloader .spinner i:nth-child(11) { transform: rotate(300deg); animation-delay: -0.1667s; }
+  #preloader .spinner i:nth-child(12) { transform: rotate(330deg); animation-delay: -0.0833s; }
+  @keyframes fl-spoke {
+    from { opacity: 1; }
+    to { opacity: 0.14; }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    #preloader .spinner i { animation-duration: 2s; }
+  }
+</style>
+
+<body>
+  <noscript>You need to enable JavaScript to run this app.</noscript>
+  <!-- <div id="google_translate_element"></div> -->
+  <div id="preloader" role="status" aria-label="Loading">
+    <div class="spinner" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div>
+  </div>
+  <script>
+    // Pages hide the spinner with style.display = "none"; fade it out instead of cutting.
+    (function () {
+      var p = document.getElementById("preloader");
+      if (!p || !window.MutationObserver) return;
+      new MutationObserver(function () {
+        if (p.style.display !== "none" || p.dataset.leaving) return;
+        p.dataset.leaving = "1";
+        p.style.display = "flex";
+        p.style.pointerEvents = "none";
+        requestAnimationFrame(function () { p.style.opacity = "0"; });
+        setTimeout(function () { p.style.display = "none"; }, 260);
+      }).observe(p, { attributes: true, attributeFilter: ["style"] });
+    })();
+  </script>
+  <div id="root">
+
+  </div>
+  <script src="https://unpkg.com/aos@next/dist/aos.js"></script>
+  <script>
+    AOS.init();
+  </script>
+
+  <!--* Google translate -->
+  <script type="text/javascript">
+    function googleTranslateElementInit() {
+      new google.translate.TranslateElement({ pageLanguage: 'en', layout: google.translate.TranslateElement.InlineLayout.SIMPLE }, 'google_translate_element');
+    }
+  </script>
+
+  <script type="text/javascript"
+    src="//translate.google.com/translate_a/element.js?cb=googleTranslateElementInit"></script>
+
+</body>
+
+</html>

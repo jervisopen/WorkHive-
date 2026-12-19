@@ -1,0 +1,8 @@
+{
+  "name": "workhive",
+  "private": true,
+  "description": "Vercel deployment root: builds Client/ and serves Server/ under /api (see vercel.json)",
+  "engines": {
+    "node": "22.x"
+  }
+}

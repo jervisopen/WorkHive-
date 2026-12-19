@@ -1,0 +1,366 @@
+// What people can do with a milestone-payment contract, and the provider calls behind it.
+// The routes (router/payments.js) check who is asking; this file checks what is allowed.
+//
+// Pattern for anything that moves money: (1) record the intent with a conditional update,
+// (2) call the provider with a fixed idempotency key (records.callProvider), (3) FETCH the result
+// from the provider and hand it to apply.js. Nothing here sets a money status from a provider's
+// "accepted" answer alone.
+const crypto = require('crypto');
+const Contract = require('../../model/contractSchema');
+const Proposal = require('../../model/proposalSchema');
+const Job = require('../../model/FJSchema');
+const { VendorAccount, Milestone, Payment, Refund } = require('../../model/payments');
+const config = require('./config');
+const registry = require('./registry');
+const money = require('../money');
+const { callProvider, audit } = require('./records');
+const { applyPaymentFact, applyRefundFact, applyVendorFact, maybeComplete, PAYABLE } = require('./apply');
+
+class Refusal extends Error {
+    constructor(status, message, code) { super(message); this.status = status; this.code = code; this.refusal = true; }
+}
+const no = (status, message, code) => { throw new Refusal(status, message, code); };
+
+const adapter = () => registry.current() || no(404, 'Payments are switched off.', 'payments_off');
+const userActor = (userId, role) => ({ type: 'user', id: String(userId), role });
+const ORDER_TTL_MS = 30 * 60 * 1000;
+const VENDOR_STALE_MS = 24 * 3600 * 1000;
+
+// ------------------------------------------------------------------ the freelancer's provider account
+const vendorFor = (userId) => VendorAccount.findOne({ user: userId, provider: config.provider(), mode: config.moneyMode() });
+
+const setUpVendor = async (userId) => {
+    const a = adapter();
+    const existing = await vendorFor(userId);
+    if (existing) return existing;
+    const kind = config.model() === 'f1_direct' ? 'partner_submerchant' : 'child_merchant';
+    const v = await callProvider('createVendor', `vendor:${userId}:${a.id}:${config.moneyMode()}`, () => a.createVendor({ userId, kind, idempotencyKey: `vendor:${userId}:${a.id}` }));
+    try {
+        const doc = await VendorAccount.create({ user: userId, provider: a.id, mode: config.moneyMode(), kind, providerAccountId: v.providerAccountId, status: 'submitted', onboardingUrl: v.onboardingUrl || null, history: [{ at: new Date(), from: 'not_started', to: 'submitted', source: 'created' }] });
+        await audit({ actor: userActor(userId, 'freelancer'), action: 'vendor.created', target: { type: 'vendor', id: String(doc._id) } });
+        await syncVendor(doc);
+        return vendorFor(userId);
+    } catch (err) {
+        if (err && err.code === 11000) return vendorFor(userId);
+        throw err;
+    }
+};
+
+const syncVendor = async (vendor) => {
+    const fact = await adapter().getVendor(vendor.providerAccountId);
+    return applyVendorFact(vendor, fact);
+};
+
+// active at the provider, checked again if our copy is older than a day
+const requireActiveVendor = async (userId) => {
+    let v = await vendorFor(userId);
+    if (v && (!v.lastSyncedAt || Date.now() - new Date(v.lastSyncedAt).getTime() > VENDOR_STALE_MS)) { await syncVendor(v); v = await vendorFor(userId); }
+    if (!v || v.status !== 'active') no(409, "The freelancer hasn't finished setting up payments with the provider yet, so this can't be paid.", 'vendor_not_active');
+    return v;
+};
+
+// ------------------------------------------------------------------ offer and acceptance
+const termsHash = (t, milestones, fee) => crypto.createHash('sha256').update(JSON.stringify({ t, milestones, fee })).digest('hex');
+
+// The client turns a proposal into an offer with milestones. Nothing is paid yet.
+const createOffer = async ({ client, proposalId, milestones, terms, meta }) => {
+    const a = adapter();
+    const p = await Proposal.findById(proposalId).lean();
+    if (!p || String(p.client) !== String(client)) no(404, "That proposal doesn't exist.");
+    if (!Array.isArray(milestones) || milestones.length < 1 || milestones.length > 10) no(422, 'Add between 1 and 10 milestones.', 'milestones');
+    const max = config.maxMilestonePaise();
+    const ms = milestones.map((m, i) => {
+        const title = String((m && m.title) || '').trim().slice(0, 120);
+        const amount = money.toPaise(m && m.amount);
+        if (!title) no(422, `Give milestone ${i + 1} a title.`, 'milestones');
+        if (!amount) no(422, `Enter a price for milestone ${i + 1}.`, 'milestones');
+        if (amount > max) no(422, `A milestone can be at most ${money.rupees(max)} while payments are being tested.`, 'milestones');
+        return { title, description: String((m && m.description) || '').trim().slice(0, 2000), amount };
+    });
+    const price = ms.reduce((n, m) => n + m.amount, 0);
+    if (price !== p.amount) no(422, `The milestones add up to ${money.rupees(price)}, but the proposal is for ${money.rupees(p.amount)}.`, 'milestones');
+    const bps = config.commissionBps();
+    const split = ms.map((m) => money.splitMilestone(m.amount, bps));
+    const t = {
+        version: 'test-1', scope: String((terms && terms.scope) || '').slice(0, 4000), deliverables: String((terms && terms.deliverables) || '').slice(0, 4000),
+        revisionsAllowed: Math.max(0, Math.min(10, Number((terms && terms.revisionsAllowed) || 1) | 0)),
+        startRule: 'fund_then_work',
+    };
+    const fee = { commissionBps: bps, commissionPayer: 'freelancer' };
+    t.hash = termsHash(t, ms, fee);
+
+    const claimed = await Proposal.findOneAndUpdate({ _id: p._id, status: 'pending' }, { $set: { status: 'accepted' } }, { new: true });
+    if (!claimed) no(409, 'This proposal is no longer open.');
+    const job = await Job.findOneAndUpdate({ _id: p.job, status: { $nin: ['hired', 'closed'] } }, { $set: { status: 'hired' } }, { new: true });
+    if (!job) { await Proposal.updateOne({ _id: p._id, status: 'accepted' }, { $set: { status: 'pending' } }); no(409, 'This job has already been filled or closed.'); }
+    let c;
+    try {
+        c = await Contract.create({
+            job: job._id, proposal: p._id, client: p.client, freelancer: p.freelancer, title: job.title,
+            amount: price, fee: 0, status: 'offered', flow: 'managed', paymentMode: config.model(), provider: a.id, providerMode: config.moneyMode(),
+            terms: t, feeSchedule: fee,
+            totals: { price, commission: split.reduce((n, s) => n + s.commission, 0), freelancerGross: split.reduce((n, s) => n + s.freelancerShare, 0) },
+            acceptance: { client: { at: new Date(), ip: meta.ip, ua: meta.ua, termsHash: t.hash } },
+            events: [{ by: 'client', type: 'offered', note: 'Offer with milestones sent' }],
+        });
+        await Milestone.insertMany(ms.map((m, i) => ({ contract: c._id, seq: i + 1, ...m, commission: split[i].commission, freelancerShare: split[i].freelancerShare })));
+    } catch (err) {
+        if (c) await Contract.deleteOne({ _id: c._id, status: 'offered' });
+        await Job.updateOne({ _id: job._id, status: 'hired' }, { $set: { status: 'open' } });
+        await Proposal.updateOne({ _id: p._id, status: 'accepted' }, { $set: { status: 'pending' } });
+        throw err;
+    }
+    await audit({ actor: userActor(client, 'client'), action: 'contract.offered', target: { type: 'contract', id: String(c._id) }, after: { price, termsHash: t.hash } });
+    return c;
+};
+
+const acceptOffer = async ({ c, userId, termsHashSeen, meta }) => {
+    if (c.status !== 'offered') no(409, 'This offer is no longer open.');
+    if (termsHashSeen !== c.terms.hash) no(409, 'The offer changed since you opened it. Refresh and read it again.', 'terms_changed');
+    await requireActiveVendor(userId);
+    const r = await Contract.updateOne({ _id: c._id, status: 'offered' }, { $set: { status: 'active', 'acceptance.freelancer': { at: new Date(), ip: meta.ip, ua: meta.ua, termsHash: c.terms.hash } }, $push: { events: { by: 'freelancer', type: 'accepted', note: 'Offer accepted' } } });
+    if (!r.modifiedCount) no(409, 'This offer is no longer open.');
+    await audit({ actor: userActor(userId, 'freelancer'), action: 'contract.accepted', target: { type: 'contract', id: String(c._id) } });
+};
+
+// either side backs out before anything was paid
+const endOffer = async ({ c, role, userId }) => {
+    const r = await Contract.updateOne({ _id: c._id, status: 'offered' }, { $set: { status: 'cancelled' }, $push: { events: { by: role, type: 'cancelled', note: role === 'client' ? 'Offer withdrawn' : 'Offer declined' } } });
+    if (!r.modifiedCount) no(409, 'This offer is no longer open.');
+    await Milestone.updateMany({ contract: c._id }, { $set: { workStatus: 'cancelled' } });
+    await Job.updateOne({ _id: c.job, status: 'hired' }, { $set: { status: 'open' } });
+    await Proposal.updateOne({ _id: c.proposal, status: 'accepted' }, { $set: { status: 'declined' } });
+    await audit({ actor: userActor(userId, role), action: 'contract.offer_ended', target: { type: 'contract', id: String(c._id) } });
+};
+
+// ------------------------------------------------------------------ paying a milestone
+const publicCheckout = (pay, checkout) => ({ paymentId: String(pay._id), providerOrderId: pay.providerOrderId, provider: pay.provider, amount: pay.amount, checkout });
+
+const findOpen = (mid) => Payment.findOne({ milestone: mid, status: { $in: ['created', 'pending', 'authorized'] }, providerOrderId: { $type: 'string' }, expiresAt: { $gt: new Date() } }).sort({ attempt: -1 });
+const sleep = (ms) => new Promise((ok) => setTimeout(ok, ms));
+const CLAIM_MS = 30 * 1000;
+
+const startPayment = async ({ c, m: m0, userId }) => {
+    let m = m0;
+    const a = adapter();
+    if (c.status !== 'active') no(409, 'Both of you have to accept the offer before anything can be paid.');
+    if (m.workStatus === 'cancelled') no(409, 'This milestone was cancelled.');
+
+    // an open, unexpired order for this milestone is reused, so two clicks open one checkout
+    const open = await findOpen(m._id);
+    if (open) return publicCheckout(open, open.checkout);
+    if (m.moneyStatus === 'payment_pending') {
+        // its order may have expired: ask the provider, which also expires it if nothing was paid
+        for (const p of await Payment.find({ milestone: m._id, status: { $in: ['created', 'pending', 'authorized'] } }).lean()) await resyncPayment(p, 'pay_click');
+        m = await Milestone.findById(m._id).lean();
+    }
+    if (!PAYABLE.includes(m.moneyStatus)) no(409, m.moneyStatus === 'payment_pending' ? 'A payment for this milestone is already being confirmed. Don\'t pay again.' : 'This milestone is already paid.', 'not_payable');
+    const vendor = await requireActiveVendor(c.freelancer);
+
+    // only one request at a time may open a checkout; the others get the one it opens
+    const now = new Date();
+    const claimed = await Milestone.findOneAndUpdate(
+        { _id: m._id, moneyStatus: { $in: PAYABLE }, $or: [{ checkoutClaimAt: null }, { checkoutClaimAt: { $lt: new Date(now - CLAIM_MS) } }] },
+        { $set: { checkoutClaimAt: now } }, { new: true },
+    );
+    if (!claimed) {
+        for (let i = 0; i < 30; i++) { await sleep(100); const o = await findOpen(m._id); if (o) return publicCheckout(o, o.checkout); }
+        no(409, 'A payment is already being started for this milestone. Refresh in a moment.', 'busy');
+    }
+    try {
+        return await openCheckout({ a, c, m, userId, vendor });
+    } finally {
+        await Milestone.updateOne({ _id: m._id, checkoutClaimAt: now }, { $set: { checkoutClaimAt: null } });
+    }
+};
+
+const openCheckout = async ({ a, c, m, userId, vendor }) => {
+
+    const attempt = (await Payment.countDocuments({ milestone: m._id })) + 1;
+    const key = `pay:${m._id}:${attempt}`;
+    const splits = c.paymentMode === 'd_split_hold' ? [{ vendorAccount: vendor._id, amount: m.freelancerShare, state: 'pending' }] : [];
+    let pay;
+    try {
+        pay = await Payment.create({
+            contract: c._id, milestone: m._id, payer: userId, payeeVendorAccount: vendor._id, provider: a.id, mode: config.moneyMode(), paymentMode: c.paymentMode,
+            onBehalfOf: c.paymentMode === 'f1_direct' ? vendor.providerAccountId : undefined,
+            attempt, idempotencyKey: key, amount: m.amount, splits, expiresAt: new Date(Date.now() + ORDER_TTL_MS),
+        });
+    } catch (err) {
+        if (err && err.code === 11000) no(409, 'A payment is already being started for this milestone. Refresh in a moment.', 'busy');
+        throw err;
+    }
+    // the amount and the payee come from the database, never from the request
+    const order = await callProvider('createOrder', key, () => a.createOrder({
+        amount: m.amount,
+        onBehalfOf: pay.onBehalfOf,
+        splits: c.paymentMode === 'd_split_hold' ? [{ providerAccountId: vendor.providerAccountId, amount: m.freelancerShare, hold: true }] : undefined,
+        receipt: `m${m._id}a${attempt}`, expiresAt: pay.expiresAt, idempotencyKey: key,
+    }));
+    await Payment.updateOne({ _id: pay._id }, { $set: { providerOrderId: order.providerOrderId, checkout: order.checkout, status: 'pending' } });
+    await Milestone.updateOne({ _id: m._id, moneyStatus: { $in: PAYABLE } }, { $set: { moneyStatus: 'payment_pending' }, $inc: { version: 1 } });
+    await audit({ actor: userActor(userId, 'client'), action: 'payment.started', target: { type: 'payment', id: String(pay._id) }, after: { amount: m.amount, providerOrderId: order.providerOrderId } });
+    pay.providerOrderId = order.providerOrderId;
+    return publicCheckout(pay, order.checkout);
+};
+
+// The browser came back from the checkout. Its word is not enough: the signature must match OUR
+// stored order, and then the payment is fetched from the provider and only that is applied.
+const confirmReturn = async ({ m, providerOrderId, params }) => {
+    const a = adapter();
+    const pay = await Payment.findOne({ milestone: m._id, providerOrderId: String(providerOrderId || '') }).lean();
+    if (!pay) no(404, "That payment doesn't belong to this milestone.");
+    const v = await a.verifyCheckoutReturn({ providerOrderId: pay.providerOrderId, params });
+    if (!v.ok) no(400, "The payment confirmation didn't check out. If you were charged, it will show here once the provider confirms it.", 'bad_signature');
+    return resyncPayment(pay, 'checkout_return');
+};
+
+// Ask the provider what happened to an order and apply it. Used by the checkout return, webhooks,
+// the "check again" button and the reconciliation job.
+const resyncPayment = async (pay, by = 'resync', hintPaymentId = null) => {
+    const a = registry.byId(pay.provider) || adapter();
+    // every payment made against the order, so a second successful one is caught too
+    const facts = pay.providerOrderId ? await a.listOrderPayments(pay.providerOrderId) : [];
+    if (hintPaymentId && !facts.some((f) => f.id === hintPaymentId)) facts.push(await a.fetchPayment(hintPaymentId));
+    // a captured one wins over failed attempts on the same order
+    const ordered = facts.sort((x, y) => (y.status === 'captured') - (x.status === 'captured'));
+    const out = [];
+    for (const f of ordered) {
+        const r = await applyPaymentFact(f, { by });
+        if (r.stray) r.strayRefund = await refundStray(pay, r.stray);
+        out.push(r);
+    }
+    if (!facts.length && pay.expiresAt && new Date(pay.expiresAt) < new Date()) {
+        const r = await Payment.updateOne({ _id: pay._id, status: { $in: ['created', 'pending'] } }, { $set: { status: 'expired' } });
+        if (r.modifiedCount) {
+            await Milestone.updateOne({ _id: pay.milestone, moneyStatus: 'payment_pending' }, { $set: { moneyStatus: 'unpaid' }, $inc: { version: 1 } });
+            out.push({ applied: ['payment.expired'] });
+        }
+    }
+    return out;
+};
+
+// A second successful payment for an already-paid milestone goes straight back to the client.
+const refundStray = async (pay, stray) => {
+    const a = registry.byId(pay.provider) || adapter();
+    const r = await callProvider('refundStray', `stray:${stray.providerPaymentId}`, () => a.refund({ providerPaymentId: stray.providerPaymentId, amount: stray.amount, idempotencyKey: `stray:${stray.providerPaymentId}` }));
+    await audit({ actor: { type: 'system' }, action: 'payment.stray_refunded', target: { type: 'payment', id: String(pay._id) }, after: { providerPaymentId: stray.providerPaymentId, providerRefundId: r.providerRefundId } });
+    return r.providerRefundId;
+};
+
+// ------------------------------------------------------------------ the work
+const work = async (m, from, set, actor, action, extra = {}) => {
+    const r = await Milestone.updateOne({ _id: m._id, workStatus: { $in: from }, ...extra.filter }, { $set: set, $inc: { version: 1 }, ...(extra.push ? { $push: extra.push } : {}) });
+    if (!r.modifiedCount) no(409, extra.why || "That can't be done at this stage. Refresh the page.", 'work_state');
+    await audit({ actor, action, target: { type: 'milestone', id: String(m._id) }, before: { workStatus: m.workStatus }, after: set });
+};
+
+const PAID = ['paid_to_freelancer', 'held_by_provider'];
+
+const startWork = ({ c, m, userId }) => work(m, ['not_started'], { workStatus: 'in_progress' }, userActor(userId, 'freelancer'), 'milestone.started',
+    c.terms.startRule === 'fund_then_work' ? { filter: { moneyStatus: { $in: PAID } }, why: "Don't start yet: the client hasn't paid this milestone." } : {});
+
+const submitWork = ({ m, userId, note }) => work(m, ['in_progress', 'changes_requested'], { workStatus: 'submitted' }, userActor(userId, 'freelancer'), 'milestone.submitted',
+    { push: { submissions: { at: new Date(), note: String(note || '').slice(0, 4000) } } });
+
+const askChanges = ({ m, userId, note }) => work(m, ['submitted'], { workStatus: 'changes_requested' }, userActor(userId, 'client'), 'milestone.changes_requested',
+    { push: { changeRequests: { at: new Date(), note: String(note || '').slice(0, 4000) } } });
+
+// The client approves the work. In the hold model that asks the provider to release the share;
+// the milestone only reads "released" once the provider confirms it.
+const approve = async ({ c, m, userId }) => {
+    await work(m, ['submitted'], { workStatus: 'approved', approvedAt: new Date() }, userActor(userId, 'client'), 'milestone.approved', { filter: { moneyStatus: { $in: [...PAID, 'released', 'settled'] } }, why: 'Only submitted work on a paid milestone can be approved.' });
+    if (c.paymentMode === 'd_split_hold') await requestRelease({ m: await Milestone.findById(m._id).lean(), actor: userActor(userId, 'client') });
+    await maybeComplete(c._id);
+};
+
+const requestRelease = async ({ m, actor }) => {
+    const a = adapter();
+    if (m.workStatus !== 'approved') no(409, 'Only approved work can be released.');
+    const pay = await Payment.findById(m.activePayment).lean();
+    if (!pay || !pay.splits[0] || !pay.splits[0].providerSplitId) no(409, 'There is no held payment to release.');
+    // nothing may be released while a refund or dispute is open
+    const r = await Milestone.updateOne({ _id: m._id, moneyStatus: 'held_by_provider' }, { $set: { moneyStatus: 'release_requested' }, $inc: { version: 1 } });
+    if (r.modifiedCount) {
+        await Payment.updateOne({ _id: pay._id, 'splits.0.state': 'held' }, { $set: { 'splits.0.state': 'release_requested', 'splits.0.releaseRequestedAt': new Date() } });
+        await audit({ actor, action: 'split.release_requested', target: { type: 'payment', id: String(pay._id) } });
+    } else if (m.moneyStatus !== 'release_requested') return;
+    await callProvider('releaseSplit', `release:${pay._id}`, () => a.releaseSplit({ providerSplitId: pay.splits[0].providerSplitId, idempotencyKey: `release:${pay._id}` }));
+    await resyncPayment(await Payment.findById(pay._id).lean(), 'release');
+};
+
+// ------------------------------------------------------------------ refunds
+// Full refund of a paid milestone (rules in canRefund). The milestone reads "refund pending" until
+// the provider says the refund was processed; only then "refunded".
+const canRefund = (c, m, role) => {
+    if (c.paymentMode === 'd_split_hold') {
+        if (m.moneyStatus !== 'held_by_provider') return 'Only a payment the provider is still holding can be refunded here.';
+        if (role === 'client' && !['not_started', 'in_progress'].includes(m.workStatus)) return 'The work has been submitted, so only the freelancer can refund you now. Talk to them, or contact us.';
+        return null;
+    }
+    if (m.moneyStatus !== 'paid_to_freelancer') return 'Only a paid milestone can be refunded.';
+    if (role !== 'freelancer') return 'The payment went to the freelancer\'s own account, so only they can refund it. WorkHive can\'t take it back.';
+    return null;
+};
+
+const refundMilestone = async ({ c, m, userId, role, reason }) => {
+    const a = adapter();
+    const why = canRefund(c, m, role);
+    if (why) no(409, why, 'not_refundable');
+    const pay = await Payment.findById(m.activePayment).lean();
+    const parts = money.splitRefund(m.amount - (m.refundedAmount || 0), m);
+    const r = await Milestone.updateOne({ _id: m._id, moneyStatus: m.moneyStatus, version: m.version }, { $set: { moneyStatus: 'refund_pending', moneyBefore: m.moneyStatus }, $inc: { version: 1 } });
+    if (!r.modifiedCount) no(409, 'This milestone just changed. Refresh the page.', 'busy');
+    const n = (await Refund.countDocuments({ milestone: m._id })) + 1;
+    const key = `refund:${m._id}:${n}`;
+    const doc = await Refund.create({ payment: pay._id, milestone: m._id, contract: c._id, provider: pay.provider, mode: pay.mode, amount: parts.fromCommission + parts.fromShare, fromCommission: parts.fromCommission, fromShare: parts.fromShare, reason: String(reason || '').slice(0, 500), initiatedBy: { user: userId, role }, idempotencyKey: key });
+    try {
+        const out = await callProvider('refund', key, () => a.refund({
+            providerPaymentId: pay.providerPaymentId, amount: doc.amount, idempotencyKey: key,
+            reverseSplits: c.paymentMode === 'd_split_hold' ? [{ providerSplitId: pay.splits[0].providerSplitId, amount: parts.fromShare }] : undefined,
+        }));
+        await Refund.updateOne({ _id: doc._id, status: 'requested' }, { $set: { status: 'submitted', providerRefundId: out.providerRefundId } });
+        await audit({ actor: userActor(userId, role), action: 'refund.submitted', target: { type: 'refund', id: String(doc._id) }, after: { amount: doc.amount, providerRefundId: out.providerRefundId } });
+        if (out.status === 'processed') await resyncRefund(await Refund.findById(doc._id).lean());
+    } catch (err) {
+        // the provider refused: nothing was refunded, so the milestone goes back to how it was
+        if (!err.retryable) {
+            await Refund.updateOne({ _id: doc._id, status: 'requested' }, { $set: { status: 'failed', failureReason: String(err.message).slice(0, 300) } });
+            await Milestone.updateOne({ _id: m._id, moneyStatus: 'refund_pending' }, { $set: { moneyStatus: m.moneyStatus }, $inc: { version: 1 } });
+        }
+        throw err;
+    }
+    return Refund.findById(doc._id).lean();
+};
+
+const resyncRefund = async (refund) => {
+    if (!refund.providerRefundId) return { applied: [] };
+    const a = registry.byId(refund.provider) || adapter();
+    return applyRefundFact(await a.fetchRefund(refund.providerRefundId));
+};
+
+// ------------------------------------------------------------------ webhooks
+// The event is only a hint: fetch what it points at and apply that.
+const processEvent = async (a, ev) => {
+    const refs = ev.refs || {};
+    const out = [];
+    if (refs.refundId) {
+        const refund = await Refund.findOne({ provider: a.id, providerRefundId: refs.refundId }).lean();
+        if (refund) out.push(await resyncRefund(refund));
+    }
+    if (refs.paymentId || refs.orderId) {
+        let pay = refs.orderId ? await Payment.findOne({ provider: a.id, providerOrderId: refs.orderId }).lean() : null;
+        if (!pay && refs.paymentId) pay = await Payment.findOne({ provider: a.id, providerPaymentId: refs.paymentId }).lean();
+        if (pay) out.push(...(await resyncPayment(pay, 'webhook', refs.paymentId || null)));
+    }
+    if (refs.accountId) {
+        const v = await VendorAccount.findOne({ provider: a.id, providerAccountId: refs.accountId });
+        if (v) out.push(await syncVendor(v));
+    }
+    return out;
+};
+
+module.exports = {
+    Refusal, setUpVendor, syncVendor, vendorFor, createOffer, acceptOffer, endOffer, startPayment, confirmReturn,
+    resyncPayment, resyncRefund, startWork, submitWork, askChanges, approve, requestRelease, refundMilestone, canRefund, processEvent,
+};

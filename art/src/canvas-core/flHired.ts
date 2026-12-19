@@ -1,0 +1,1 @@
+export { flHired } from "./flSpots";

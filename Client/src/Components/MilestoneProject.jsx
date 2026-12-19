@@ -1,0 +1,877 @@
+// A project paid by milestone (flow 'managed'), seen from either side. Everything about money on
+// this card comes from the server's words (lib/payments/words.js), which only say "paid", "held",
+// "released" or "in your bank" once the payment provider has confirmed it. The card never decides a
+// money status itself: it starts a payment, hands the checkout's answer to the server, or asks the
+// server to check again with the provider.
+import React, { useCallback, useEffect, useId, useRef, useState } from "react";
+import styled from "styled-components";
+import { Link } from "react-router-dom";
+import { FiCheck, FiClock, FiPackage, FiRefreshCw, FiRotateCcw } from "react-icons/fi";
+import { api, rupees } from "../Helpers/api";
+import ActionButton from "./ActionButton";
+import MessageButton from "./MessageButton";
+import { Confirm, On, nameOf } from "./ProjectCard";
+
+const CONTRACT = {
+  offered: { label: "Offer waiting", tone: "wait" },
+  active: { label: "In progress", tone: "wait" },
+  completed: { label: "Completed", tone: "done" },
+  cancelled: { label: "Offer ended", tone: "off" },
+};
+const MONEY_TONE = {
+  unpaid: "", payment_pending: "wait", payment_failed: "bad", paid_to_freelancer: "ok", held_by_provider: "ok", release_requested: "wait",
+  released: "ok", settled: "done", refund_pending: "wait", refunded: "off", partially_refunded: "off", disputed: "bad",
+};
+const MONEY_LABEL = {
+  unpaid: "Not paid", payment_pending: "Being confirmed", payment_failed: "Payment failed", paid_to_freelancer: "Paid", held_by_provider: "Paid, held",
+  release_requested: "Release requested", released: "Released", settled: "In the bank", refund_pending: "Refund pending", refunded: "Refunded",
+  partially_refunded: "Part refunded", disputed: "Disputed",
+};
+// statuses that only change when the provider reports something; "Check again" asks it
+// a provider name can start a sentence ("the test provider checks ..."): capital letter after a full stop
+const cap = (t) => String(t || "").replace(/(^|[.!?]\s+)([a-z])/g, (_, a, b) => a + b.toUpperCase());
+const WAITING = ["payment_pending", "release_requested", "released", "refund_pending"];
+const PAYABLE = ["unpaid", "payment_failed"];
+
+export default function MilestoneProject({ c: listed, side, pay, onChanged }) {
+  const [v, setV] = useState(null);
+  const [vendor, setVendor] = useState(undefined);
+  const [busy, setBusy] = useState(null);
+  const [msg, setMsg] = useState(null);
+  const [checkout, setCheckout] = useState(null);
+  const headId = useId();
+  const nextRef = useRef(null);
+  const other = side === "client" ? listed.freelancer : listed.client;
+  const otherName = nameOf(other);
+  const flName = side === "client" ? otherName : "you";
+
+  const load = useCallback(async () => {
+    const r = await api("GET", `/payments/contracts/${listed._id}`);
+    if (r.ok) setV(r.data);
+    else setMsg({ tone: "bad", text: r.error });
+  }, [listed._id]);
+  const loadVendor = useCallback(async () => {
+    const r = await api("GET", "/payments/vendor");
+    setVendor(r.ok ? r.data.vendor : null);
+  }, []);
+  useEffect(() => {
+    load();
+  }, [load, listed.updatedAt]);
+  useEffect(() => {
+    if (side === "freelancer" && v && v.status === "offered") loadVendor();
+  }, [side, v, loadVendor]);
+
+  // one action at a time; afterwards the card shows what the server now has
+  const act = async (key, fn, okText) => {
+    setBusy(key);
+    setMsg(null);
+    const r = await fn();
+    setBusy(null);
+    if (r.ok && r.data && r.data.milestones) setV(r.data);
+    else if (r.ok || r.status === 409) await load();
+    if (!r.ok) setMsg({ tone: "bad", text: r.error });
+    else if (okText) setMsg({ tone: "ok", text: cap(typeof okText === "function" ? okText(r) : okText) });
+    if (r.ok && onChanged) onChanged();
+    requestAnimationFrame(() => nextRef.current && nextRef.current.focus());
+    return r;
+  };
+  const post = (path, body) => api("POST", path, body);
+
+  if (!v)
+    return (
+      <li className="contract fl-card ms-card" aria-labelledby={headId}>
+        <h3 id={headId}>{listed.title}</h3>
+        {msg ? <p className="fl-error">{msg.text}</p> : <p className="hint">Loading the milestones…</p>}
+      </li>
+    );
+
+  const st = CONTRACT[v.status] || { label: v.status, tone: "wait" };
+  const P = v.providerName;
+  const held = v.paymentMode === "d_split_hold";
+  const yours = isYourTurn(v, side, vendor);
+  const pct = v.feeSchedule ? v.feeSchedule.commissionBps / 100 : 0;
+  const testMode = v.providerMode === "test";
+
+  return (
+    <Card as="li" className={`contract fl-card ms-card${yours ? " yours" : ""}`} aria-labelledby={headId}>
+      <div className="top">
+        <div>
+          <h3 id={headId}>{listed.job ? <Link to={`/FindJobs/${listed.job}`}>{v.title}</Link> : v.title}</h3>
+          <p className="who">
+            {v.status === "offered" || v.status === "cancelled"
+              ? side === "client"
+                ? `Your offer to ${otherName}`
+                : `${otherName}'s offer to you`
+              : side === "client"
+              ? `You hired ${otherName}`
+              : `${otherName} hired you`}
+            {v.acceptance.client ? (
+              <>
+                {" "}
+                · sent <On d={v.acceptance.client} />
+              </>
+            ) : null}
+          </p>
+        </div>
+        <div className="badges">
+          {testMode && <span className="tag test">Test money</span>}
+          {yours && <span className="tag turn">Your turn</span>}
+          <span className={`status ${st.tone}`}>
+            <span className="sr-only">Status: </span>
+            {st.label}
+          </span>
+        </div>
+      </div>
+
+      <div className="deal">
+        <dl>
+          <div>
+            <dt>Price</dt>
+            <dd>{rupees(v.totals.price)}</dd>
+          </div>
+          <div>
+            <dt>WorkHive's fee ({pct}%)</dt>
+            <dd>{rupees(v.totals.commission)}</dd>
+          </div>
+          <div>
+            <dt>{side === "freelancer" ? "You receive" : `${otherName} receives`}</dt>
+            <dd>{rupees(v.totals.freelancerGross)}</dd>
+          </div>
+          <div>
+            <dt>Milestones</dt>
+            <dd>{v.milestones.length}</dd>
+          </div>
+        </dl>
+        <p className="hint">
+          {held
+            ? `Each milestone is paid through ${P}, which holds ${side === "freelancer" ? "your" : `${otherName}'s`} share until ${side === "client" ? "you approve" : "the client approves"} the work. WorkHive never holds the money. The fee comes out of the freelancer's share; ${P}'s own charges show once it reports them.`
+            : `Each milestone is paid through ${P} straight into the freelancer's own account there. WorkHive never holds the money.`}
+          {testMode ? " These are test payments: nothing real is charged or paid out." : ""}
+        </p>
+      </div>
+
+      <div className="next" ref={nextRef} tabIndex={-1} role="group" aria-label={`Next step for ${v.title}`}>
+        {msg && (
+          <p className={msg.tone === "bad" ? "fl-error" : "say ok-msg"} role={msg.tone === "bad" ? "alert" : "status"}>
+            {msg.text}
+          </p>
+        )}
+        {v.status === "offered" && (
+          <Offer v={v} side={side} otherName={otherName} vendor={vendor} P={P} busy={busy} act={act} post={post} loadVendor={loadVendor} testMode={pay && pay.mode === "fake"} />
+        )}
+        {v.status === "completed" && (
+          <p className="say done">
+            <FiCheck aria-hidden /> Every milestone is finished.
+          </p>
+        )}
+      </div>
+
+      {v.status !== "offered" && v.status !== "cancelled" && (
+        <ol className="milestones" aria-label="Milestones">
+          {v.milestones.map((m) => (
+            <Milestone key={m._id} m={m} v={v} side={side} otherName={otherName} flName={flName} P={P} busy={busy} act={act} post={post} openCheckout={setCheckout} checkout={checkout} fakeMode={pay && pay.mode === "fake"} />
+          ))}
+        </ol>
+      )}
+
+      <div className="actions">
+        {other && other._id && <MessageButton withId={other._id} jobId={listed.job} label={`Message ${otherName}`} />}
+      </div>
+
+      {(v.payments.length > 0 || v.refunds.length > 0) && (
+        <div className="more">
+          <details>
+            <summary>Payments and refunds ({v.payments.length + v.refunds.length})</summary>
+            <History v={v} />
+          </details>
+        </div>
+      )}
+    </Card>
+  );
+}
+
+const isYourTurn = (v, side, vendor) => {
+  if (v.status === "offered") return side === "freelancer";
+  if (v.status !== "active") return false;
+  return v.milestones.some((m) =>
+    side === "client"
+      ? (PAYABLE.includes(m.moneyStatus) && m.workStatus !== "cancelled" && v.milestones.filter((x) => x.seq < m.seq).every((x) => x.moneyStatus !== "unpaid")) || m.workStatus === "submitted"
+      : ["in_progress", "changes_requested"].includes(m.workStatus) || (m.workStatus === "not_started" && ["held_by_provider", "paid_to_freelancer"].includes(m.moneyStatus))
+  );
+};
+
+// ---------------------------------------------------------------- the offer, before anyone pays
+function Offer({ v, side, otherName, vendor, P, busy, act, post, loadVendor, testMode }) {
+  if (side === "client")
+    return (
+      <>
+        <p className="say">
+          <FiClock aria-hidden /> Waiting for {otherName} to accept. Before they can, they set up a payment account with {P}.
+        </p>
+        <MilestonePreview v={v} side={side} />
+        <div className="actions">
+          <Confirm label="Withdraw the offer" question="Withdraw this offer? The job opens for proposals again." yes="Withdraw" tone="line" k="withdraw" run={() => act("withdraw", () => post(`/payments/contracts/${v._id}/withdraw`), "Offer withdrawn.")} disabled={!!busy} />
+        </div>
+      </>
+    );
+  const ready = vendor && vendor.status === "active";
+  return (
+    <>
+      <p className="say">{ready ? "Read the offer. If it's right, accept it." : `Read the offer. If it's right, set up a payment account with ${P}, then accept it.`}</p>
+      {v.terms && v.terms.scope && (
+        <div className="callout plain">
+          <p className="c-head">What's included</p>
+          <p className="quote">{v.terms.scope}</p>
+        </div>
+      )}
+      <MilestonePreview v={v} side={side} />
+      <PayoutSetup vendor={vendor} P={P} busy={busy} act={act} post={post} loadVendor={loadVendor} testMode={testMode} />
+      <div className="actions">
+        <Confirm
+          label="Accept the offer"
+          icon={<FiCheck aria-hidden />}
+          question={`Accept ${v.milestones.length} milestone${v.milestones.length === 1 ? "" : "s"} for ${rupees(v.totals.price)}, with WorkHive's fee of ${rupees(v.totals.commission)} from your share?`}
+          yes="Accept"
+          k="accept"
+          run={() => act("accept", () => post(`/payments/contracts/${v._id}/accept`, { termsHash: v.terms.hash }), "Offer accepted. The client can pay the first milestone now.")}
+          disabled={!!busy || !ready}
+        />
+        <Confirm label="Decline" question="Decline this offer?" yes="Decline" tone="line" k="decline" run={() => act("decline", () => post(`/payments/contracts/${v._id}/decline`), "Offer declined.")} disabled={!!busy} />
+      </div>
+      {!ready && <p className="hint">You can accept once {P} has confirmed your payment account.</p>}
+    </>
+  );
+}
+
+function MilestonePreview({ v, side }) {
+  return (
+    <ol className="ms-preview">
+      {v.milestones.map((m) => (
+        <li key={m._id}>
+          <span className="n" aria-hidden="true">
+            {m.seq}
+          </span>
+          <span className="t">{m.title}</span>
+          <span className="a">
+            {rupees(m.amount)}
+            {side === "freelancer" && <small> · you receive {rupees(m.freelancerShare)}</small>}
+          </span>
+        </li>
+      ))}
+    </ol>
+  );
+}
+
+// The freelancer's account at the payment provider: the provider does the identity and bank checks
+// on its own pages; WorkHive keeps only the account's status and the last digits it reports.
+function PayoutSetup({ vendor, P, busy, act, post, loadVendor, testMode }) {
+  if (vendor === undefined) return <p className="hint">Checking your payment account…</p>;
+  if (vendor && vendor.status === "active")
+    return (
+      <p className="say done">
+        <FiCheck aria-hidden /> Your payment account with {P} is ready{vendor.settlementDestinationMasked ? `, paying into the bank account ${vendor.settlementDestinationMasked}` : ""}.
+      </p>
+    );
+  const after = async (r) => {
+    await loadVendor();
+    return r;
+  };
+  return (
+    <div className="callout payout">
+      {!vendor ? (
+        <>
+          <p className="c-head">Set up payments with {P}</p>
+          <p className="hint">{cap(`${P} checks your identity and bank account on its own pages. WorkHive never sees your full bank details; it keeps only your account's status.`)}</p>
+          <div className="row">
+            <ActionButton busy={busy === "vendor"} busyLabel="Setting up" disabled={!!busy} onClick={() => act("vendor", () => post("/payments/vendor").then(after))}>
+              Set up payments
+            </ActionButton>
+          </div>
+        </>
+      ) : (
+        <>
+          <p className="c-head">{cap(`${P} is checking your account (${vendor.status.replace(/_/g, " ")})`)}</p>
+          {vendor.requirements && vendor.requirements.length > 0 && <p className="hint">Still needed: {vendor.requirements.map((x) => x.replace(/_/g, " ")).join(", ")}.</p>}
+          <div className="row">
+            {testMode && vendor.testAccountId ? (
+              <ActionButton
+                busy={busy === "vendor-test"}
+                busyLabel="Finishing"
+                disabled={!!busy}
+                onClick={() => act("vendor-test", () => post(`/payments/fake/vendors/${vendor.testAccountId}`, { status: "active" }).then(after), "The test provider confirmed your account.")}
+              >
+                Finish sign-up at the test provider
+              </ActionButton>
+            ) : vendor.onboardingUrl ? (
+              <a className="fl-btn fl-btn-ink" href={vendor.onboardingUrl} target="_blank" rel="noreferrer">
+                Continue at {P}
+              </a>
+            ) : null}
+            <ActionButton className="fl-btn fl-btn-line" busy={busy === "vendor-check"} busyLabel="Checking" disabled={!!busy} onClick={() => act("vendor-check", () => api("GET", "/payments/vendor").then(after))}>
+              <FiRefreshCw aria-hidden /> Check again
+            </ActionButton>
+          </div>
+        </>
+      )}
+    </div>
+  );
+}
+
+// ---------------------------------------------------------------- one milestone
+function Milestone({ m, v, side, otherName, flName, P, busy, act, post, openCheckout, checkout, fakeMode }) {
+  const id = useId();
+  const k = (what) => `${m._id}:${what}`;
+  const path = (what) => `/payments/milestones/${m._id}/${what}`;
+  const lastSub = m.submissions && m.submissions.length ? m.submissions[m.submissions.length - 1] : null;
+  const lastAsk = m.changeRequests && m.changeRequests.length ? m.changeRequests[m.changeRequests.length - 1] : null;
+  const pays = v.payments.filter((p) => p.milestone === m._id);
+  const live = pays.find((p) => ["captured", "refunded", "partially_refunded"].includes(p.status)) || pays[pays.length - 1];
+  const refund = v.refunds.filter((r) => r.milestone === m._id).slice(-1)[0];
+  const isOpen = checkout && checkout.milestoneId === m._id;
+  const done = m.workStatus === "approved" && ["settled", "paid_to_freelancer"].includes(m.moneyStatus);
+  const held = v.paymentMode === "d_split_hold";
+
+  const startPay = () =>
+    act(k("pay"), async () => {
+      const r = await post(path("pay"));
+      if (r.ok) openCheckout({ milestoneId: m._id, ...r.data });
+      return { ...r, data: null };
+    });
+
+  return (
+    <li className={`ms${done ? " fin" : ""}`} aria-labelledby={`${id}-t`}>
+      <div className="ms-head">
+        <span className="n" aria-hidden="true">
+          {done ? <FiCheck /> : m.seq}
+        </span>
+        <h4 id={`${id}-t`}>
+          <span className="sr-only">Milestone {m.seq}: </span>
+          {m.title}
+        </h4>
+        <span className="amt">{rupees(m.amount)}</span>
+      </div>
+      <dl className="two">
+        <div>
+          <dt>Work</dt>
+          <dd>
+            <span className="chip">{m.work}</span>
+          </dd>
+        </div>
+        <div>
+          <dt>Money</dt>
+          <dd>
+            <span className={`chip money ${MONEY_TONE[m.moneyStatus] || ""}`}>{MONEY_LABEL[m.moneyStatus] || m.moneyStatus}</span>
+          </dd>
+        </div>
+      </dl>
+      <p className="money-words">{m.money}</p>
+      {refund && refund.status === "failed" && m.moneyStatus !== "refund_pending" && (
+        <p className="hint refund-failed">
+          {cap(`The last refund failed at ${P}${refund.failureReason ? ` (${refund.failureReason})` : ""}. Nothing was refunded.`)}
+        </p>
+      )}
+
+      {lastAsk && m.workStatus === "changes_requested" && (
+        <div className="callout">
+          <p className="c-head">
+            <FiRotateCcw aria-hidden /> {side === "client" ? "You" : otherName} asked for changes on <On d={lastAsk.at} />
+          </p>
+          <p className="quote">“{lastAsk.note}”</p>
+        </div>
+      )}
+      {lastSub && ["submitted", "approved"].includes(m.workStatus) && (
+        <div className={`callout${side === "client" && m.workStatus === "submitted" ? "" : " plain"}`}>
+          <p className="c-head">
+            <FiPackage aria-hidden /> {side === "freelancer" ? "You" : otherName} sent the work on <On d={lastSub.at} />
+          </p>
+          {lastSub.note && <p className="quote">“{lastSub.note}”</p>}
+        </div>
+      )}
+
+      {isOpen && <TestCheckout checkout={checkout} m={m} P={P} fakeMode={fakeMode} act={act} post={post} close={() => openCheckout(null)} busy={busy} />}
+
+      {v.status === "active" && !isOpen && (
+        <div className="actions">
+          {side === "client" && PAYABLE.includes(m.moneyStatus) && m.workStatus !== "cancelled" && (
+            <ActionButton busy={busy === k("pay")} busyLabel="Opening the checkout" disabled={!!busy} onClick={startPay}>
+              {m.moneyStatus === "payment_failed" ? "Try paying again" : "Pay"} {rupees(m.amount)}
+            </ActionButton>
+          )}
+          {side === "client" && m.moneyStatus === "payment_pending" && (
+            <ActionButton className="fl-btn fl-btn-line" busy={busy === k("pay")} busyLabel="Opening the checkout" disabled={!!busy} onClick={startPay}>
+              Back to the checkout
+            </ActionButton>
+          )}
+          {side === "freelancer" && m.workStatus === "not_started" && ["held_by_provider", "paid_to_freelancer"].includes(m.moneyStatus) && (
+            <ActionButton busy={busy === k("start")} busyLabel="Starting" disabled={!!busy} onClick={() => act(k("start"), () => post(path("start")), "Started. Submit the work when it's ready.")}>
+              Start this milestone
+            </ActionButton>
+          )}
+          {side === "freelancer" && ["in_progress", "changes_requested"].includes(m.workStatus) && (
+            <NoteAction
+              id={`${id}-sub`}
+              open="Submit the work"
+              icon={<FiPackage aria-hidden />}
+              label={`Note for ${otherName}`}
+              hint={`Where to find the work and what you delivered. ${otherName} then approves it or asks for changes.`}
+              send="Submit the work"
+              busy={busy === k("submit")}
+              disabled={!!busy}
+              onSend={(note) => act(k("submit"), () => post(path("submit"), { note }), `Work sent. ${otherName} can review it now.`)}
+              ink
+            />
+          )}
+          {side === "client" && m.workStatus === "submitted" && (
+            <>
+              <Confirm
+                label="Approve the work"
+                icon={<FiCheck aria-hidden />}
+                question={held ? `Approve this milestone and ask ${P} to release ${rupees(m.freelancerShare)} to ${otherName}? This can't be undone.` : `Approve this milestone's work?`}
+                yes="Approve"
+                k={k("approve")}
+                run={() => act(k("approve"), () => post(path("approve")), held ? `Approved. ${P} was asked to release ${otherName}'s share.` : "Approved.")}
+                disabled={!!busy}
+              />
+              <NoteAction
+                id={`${id}-chg`}
+                open="Ask for changes"
+                icon={<FiRotateCcw aria-hidden />}
+                label={`What should ${otherName} change?`}
+                hint={`${otherName} sees this note and sends the work again.`}
+                send="Send the request"
+                busy={busy === k("changes")}
+                disabled={!!busy}
+                onSend={(note) => act(k("changes"), () => post(path("changes"), { note }), `Request sent to ${otherName}.`)}
+              />
+            </>
+          )}
+          {m.canRefund && (
+            <Confirm
+              label={side === "client" ? "Ask for a refund" : "Refund the client"}
+              question={`Refund ${rupees(m.amount - m.refundedAmount)} to the client through ${P}? ${side === "client" ? "The milestone ends." : "You won't be paid for this milestone."}`}
+              yes="Refund"
+              tone="line"
+              k={k("refund")}
+              run={() => act(k("refund"), () => post(path("refund"), { reason: side === "client" ? "Client asked before the work was submitted" : "Freelancer refunded" }), `Refund requested from ${P}. It shows as refunded once ${P} has processed it.`)}
+              disabled={!!busy}
+            />
+          )}
+          {WAITING.includes(m.moneyStatus) && (
+            <ActionButton className="fl-btn fl-btn-line" busy={busy === k("resync")} busyLabel={`Checking with ${P}`} disabled={!!busy} onClick={() => act(k("resync"), () => post(path("resync")))}>
+              <FiRefreshCw aria-hidden /> Check with {P}
+            </ActionButton>
+          )}
+        </div>
+      )}
+
+      {fakeMode && <TestProviderControls m={m} live={live} refund={refund} act={act} post={post} busy={busy} flName={flName} />}
+    </li>
+  );
+}
+
+// A short note behind a button (submit the work, ask for changes).
+function NoteAction({ id, open: openLabel, icon, label, hint, send, onSend, busy, disabled, ink }) {
+  const [open, setOpen] = useState(false);
+  const [note, setNote] = useState("");
+  const [error, setError] = useState("");
+  const ref = useRef(null);
+  useEffect(() => {
+    if (open && ref.current) ref.current.focus();
+  }, [open]);
+  if (!open)
+    return (
+      <button type="button" className={`fl-btn ${ink ? "fl-btn-ink" : "fl-btn-line"}`} onClick={() => setOpen(true)} disabled={disabled}>
+        {icon} {openLabel}
+      </button>
+    );
+  const submit = async (e) => {
+    e.preventDefault();
+    if (!note.trim()) {
+      setError("Write a short note first.");
+      ref.current && ref.current.focus();
+      return;
+    }
+    const r = await onSend(note.trim());
+    if (r && r.ok) {
+      setOpen(false);
+      setNote("");
+    }
+  };
+  return (
+    <form className="note-form" onSubmit={submit} noValidate onKeyDown={(e) => e.key === "Escape" && setOpen(false)}>
+      <div className="fl-field" data-invalid={!!error || undefined}>
+        <label htmlFor={id}>{label}</label>
+        <textarea id={id} ref={ref} rows={3} maxLength={4000} value={note} onChange={(e) => { setNote(e.target.value); if (error) setError(""); }} aria-invalid={!!error} aria-describedby={`${id}-h`} />
+        <span className="hint" id={`${id}-h`}>
+          {hint}
+        </span>
+        {error && (
+          <span className="fl-error" role="alert">
+            {error}
+          </span>
+        )}
+      </div>
+      <div className="row">
+        <ActionButton type="submit" busy={busy} busyLabel="Sending">
+          {send}
+        </ActionButton>
+        <button type="button" className="fl-btn fl-btn-line" onClick={() => setOpen(false)}>
+          Cancel
+        </button>
+      </div>
+    </form>
+  );
+}
+
+// ---------------------------------------------------------------- the checkout
+// With a real provider this is where its own checkout opens. The test provider has none, so this
+// panel stands in for it: the result goes to the server exactly as a real checkout's would, and the
+// server checks its signature and asks the provider before anything shows as paid.
+function TestCheckout({ checkout, m, P, fakeMode, act, post, close, busy }) {
+  const h = useRef(null);
+  useEffect(() => {
+    if (h.current) h.current.focus();
+  }, []);
+  if (!fakeMode || !checkout.checkout || checkout.checkout.provider !== "fake")
+    return (
+      <div className="checkout" role="group" aria-label="Checkout">
+        <p className="hint">This provider's checkout isn't connected yet.</p>
+        <button type="button" className="fl-btn fl-btn-line" onClick={close}>
+          Close
+        </button>
+      </div>
+    );
+  const finish = (outcome) =>
+    act(
+      `${m._id}:checkout`,
+      async () => {
+        const done = await post(`/payments/fake/checkout/${checkout.providerOrderId}`, { outcome });
+        if (!done.ok) return done;
+        close();
+        if (outcome === "pending") return { ok: true, data: null };
+        return post(`/payments/milestones/${m._id}/confirm`, { providerOrderId: checkout.providerOrderId, params: done.data.returnParams });
+      },
+      outcome === "success" ? null : outcome === "fail" ? "The test payment failed. Nothing was charged." : `The test payment is waiting for the bank. It shows as paid once ${P} confirms it.`
+    );
+  return (
+    <section className="checkout" aria-labelledby={`co-${m._id}`}>
+      <h5 id={`co-${m._id}`} tabIndex={-1} ref={h}>
+        Test checkout · {rupees(checkout.amount)}
+      </h5>
+      <p className="hint">This stands in for {P}'s own checkout page. Pick what happens; no real money moves either way.</p>
+      <div className="row">
+        <ActionButton busy={busy === `${m._id}:checkout`} busyLabel="Paying" disabled={!!busy} onClick={() => finish("success")}>
+          Pay {rupees(checkout.amount)}
+        </ActionButton>
+        <button type="button" className="fl-btn fl-btn-line" disabled={!!busy} onClick={() => finish("fail")}>
+          Make it fail
+        </button>
+        <button type="button" className="fl-btn fl-btn-line" disabled={!!busy} onClick={() => finish("pending")}>
+          Leave it with the bank
+        </button>
+        <button type="button" className="fl-btn fl-btn-line" disabled={!!busy} onClick={close}>
+          Close
+        </button>
+      </div>
+    </section>
+  );
+}
+
+// What the provider would do on its own later (the bank confirming, settling, processing a
+// refund). Test mode only: these call the test provider, which then tells the server as a real
+// provider would.
+function TestProviderControls({ m, live, refund, act, post, busy, flName }) {
+  const controls = [];
+  if (m.moneyStatus === "payment_pending" && live && live.providerPaymentId && live.status !== "failed")
+    controls.push(["bank", "The bank confirms the payment", () => post(`/payments/fake/payments/${live.providerPaymentId}/capture`)]);
+  if (m.moneyStatus === "released" && live && live.providerPaymentId)
+    controls.push(["settle", `Settle to ${flName === "you" ? "your" : `${flName}'s`} bank`, () => post(`/payments/fake/splits/${encodeURIComponent(`${live.providerPaymentId}:0`)}/settle`)]);
+  if (m.moneyStatus === "refund_pending" && refund && refund.providerRefundId) {
+    controls.push(["rf-ok", "Process the refund", () => post(`/payments/fake/refunds/${refund.providerRefundId}`, { outcome: "processed" })]);
+    controls.push(["rf-bad", "Make the refund fail", () => post(`/payments/fake/refunds/${refund.providerRefundId}`, { outcome: "failed" })]);
+  }
+  if (!controls.length) return null;
+  return (
+    <div className="test-controls" role="group" aria-label="Test provider controls">
+      <span className="tc-label">Test provider:</span>
+      {controls.map(([key, label, fn]) => (
+        <ActionButton key={key} className="fl-btn fl-btn-line" busy={busy === `${m._id}:${key}`} busyLabel="Working" disabled={!!busy} onClick={() => act(`${m._id}:${key}`, async () => { const r = await fn(); return r.ok ? { ok: true, data: null } : r; })}>
+          {label}
+        </ActionButton>
+      ))}
+    </div>
+  );
+}
+
+// ---------------------------------------------------------------- payments and refunds, with references
+const PAY_STATUS = { created: "Started", pending: "Waiting", authorized: "Waiting for the bank", captured: "Paid", failed: "Failed", expired: "Expired", refunded: "Refunded", partially_refunded: "Part refunded", disputed: "Disputed" };
+const REFUND_STATUS = { requested: "Requested", submitted: "With the provider", processed: "Processed", failed: "Failed" };
+function History({ v }) {
+  const title = (id) => (v.milestones.find((m) => m._id === id) || {}).title || "Milestone";
+  const rows = [
+    ...v.payments.map((p) => ({ at: p.capturedAt || p.createdAt, what: `Payment for “${title(p.milestone)}”`, amount: p.amount, status: PAY_STATUS[p.status] || p.status, ref: p.providerPaymentId || p.providerOrderId, fee: p.fee, tax: p.tax, utr: p.split && p.split.utr })),
+    ...v.refunds.map((r) => ({ at: r.processedAt || r.createdAt, what: `Refund for “${title(r.milestone)}”`, amount: r.amount, status: REFUND_STATUS[r.status] || r.status, ref: r.providerRefundId, why: r.failureReason })),
+  ].sort((a, b) => new Date(a.at) - new Date(b.at));
+  return (
+    <table className="ledger">
+      <thead>
+        <tr>
+          <th scope="col">Date</th>
+          <th scope="col">What</th>
+          <th scope="col">Amount</th>
+          <th scope="col">Status</th>
+          <th scope="col">{cap(`${v.providerName} reference`)}</th>
+        </tr>
+      </thead>
+      <tbody>
+        {rows.map((r, i) => (
+          <tr key={i}>
+            <td>
+              <On d={r.at} />
+            </td>
+            <td>
+              {r.what}
+              {r.fee != null && r.fee > 0 ? <small> · provider fee {rupees(r.fee)}, as reported</small> : null}
+              {r.utr ? <small> · bank ref {r.utr}</small> : null}
+              {r.why ? <small> · {r.why}</small> : null}
+              <small className="m-only">
+                <On d={r.at} /> · {cap(`${v.providerName} ref`)} <span className="ref">{r.ref || "—"}</span>
+              </small>
+            </td>
+            <td className="num">{rupees(r.amount)}</td>
+            <td>{r.status}</td>
+            <td className="ref">{r.ref || "—"}</td>
+          </tr>
+        ))}
+      </tbody>
+    </table>
+  );
+}
+
+const Card = styled.li`
+  .tag.test {
+    background: var(--fl-sand-2);
+    color: var(--fl-ink-2);
+    box-shadow: inset 0 0 0 1px var(--fl-line-strong);
+  }
+  .ok-msg {
+    color: var(--fl-ink);
+  }
+  .ms-preview,
+  .milestones {
+    list-style: none;
+    margin: 16px 0 0;
+    padding: 0;
+    display: grid;
+    gap: 10px;
+  }
+  .ms-preview li {
+    display: grid;
+    grid-template-columns: 28px 1fr auto;
+    align-items: center;
+    gap: 12px;
+    padding: 10px 12px;
+    border-radius: var(--fl-radius-sm);
+    background: var(--fl-field);
+  }
+  .ms-preview .a {
+    font-weight: 700;
+    font-variant-numeric: tabular-nums;
+  }
+  .ms-preview small {
+    font-weight: 500;
+    color: var(--fl-ink-3);
+  }
+  .n {
+    display: inline-grid;
+    place-items: center;
+    width: 28px;
+    height: 28px;
+    border-radius: 6px;
+    background: var(--fl-sand-2);
+    color: var(--fl-ink-2);
+    font: 700 0.95rem/1 var(--fl-display);
+    letter-spacing: 0;
+  }
+  .ms {
+    padding: 14px 16px 16px;
+    border: 2px solid var(--fl-line);
+    border-radius: var(--fl-radius);
+    background: var(--fl-ground);
+  }
+  .ms.fin .n {
+    background: var(--fl-clay);
+    color: var(--fl-on-lantern);
+  }
+  .ms-head {
+    display: grid;
+    grid-template-columns: 28px 1fr auto;
+    align-items: center;
+    gap: 12px;
+  }
+  .ms-head h4 {
+    margin: 0;
+    font-size: 1.05rem;
+    font-weight: 700;
+  }
+  .amt {
+    font: 700 1.1rem/1 var(--fl-display);
+    letter-spacing: 0;
+    font-variant-numeric: tabular-nums;
+  }
+  .two {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px 24px;
+    margin: 12px 0 0;
+  }
+  .two div {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+  .two dt {
+    font-size: 0.82rem;
+    font-weight: 600;
+    color: var(--fl-ink-3);
+  }
+  .two dd {
+    margin: 0;
+  }
+  .chip {
+    display: inline-block;
+    padding: 3px 10px;
+    border-radius: 6px;
+    background: var(--fl-sand-2);
+    color: var(--fl-ink);
+    font-size: 0.85rem;
+    font-weight: 600;
+  }
+  .chip.money.wait {
+    background: var(--fl-clay-tint);
+    color: var(--fl-clay-ink);
+  }
+  .chip.money.ok,
+  .chip.money.done {
+    background: var(--fl-ink);
+    color: var(--fl-on-ink);
+  }
+  .chip.money.bad {
+    background: var(--fl-danger-tint);
+    color: var(--fl-danger);
+  }
+  .chip.money.off {
+    color: var(--fl-ink-3);
+  }
+  .refund-failed {
+    margin-top: 6px;
+    color: var(--fl-danger);
+  }
+  .money-words {
+    margin: 8px 0 0;
+    max-width: 68ch;
+    color: var(--fl-ink-2);
+    line-height: 1.5;
+  }
+  .ms .callout {
+    margin-top: 12px;
+  }
+  .ms .actions {
+    margin-top: 14px;
+  }
+  .payout {
+    display: grid;
+    gap: 8px;
+  }
+  .checkout {
+    display: grid;
+    gap: 10px;
+    margin-top: 14px;
+    padding: 14px 16px;
+    border: 2px solid var(--fl-clay-edge);
+    border-radius: var(--fl-radius);
+    background: var(--fl-clay-tint);
+  }
+  .checkout h5 {
+    margin: 0;
+    font: 700 1.1rem/1.2 var(--fl-display);
+    letter-spacing: 0;
+    color: var(--fl-clay-ink);
+  }
+  .checkout h5:focus {
+    outline: none;
+  }
+  .checkout .hint {
+    color: var(--fl-ink);
+  }
+  .checkout .row,
+  .payout .row {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 10px;
+  }
+  .test-controls {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+    margin-top: 12px;
+    padding-top: 12px;
+    border-top: 2px dashed var(--fl-line);
+  }
+  .test-controls .fl-btn {
+    height: 36px;
+    padding: 0 12px;
+    font-size: 0.85rem;
+  }
+  .tc-label {
+    font-size: 0.82rem;
+    font-weight: 600;
+    color: var(--fl-ink-3);
+  }
+  .ledger {
+    width: 100%;
+    margin-top: 10px;
+    border-collapse: collapse;
+    font-size: 0.88rem;
+  }
+  .ledger th,
+  .ledger td {
+    padding: 8px 10px 8px 0;
+    border-bottom: 1px solid var(--fl-line);
+    text-align: left;
+    vertical-align: top;
+  }
+  .ledger th {
+    font-weight: 600;
+    color: var(--fl-ink-3);
+  }
+  .ledger .num {
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+  }
+  .ledger .ref {
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+    font-size: 0.8rem;
+    color: var(--fl-ink-3);
+    word-break: break-all;
+  }
+  .ledger small {
+    color: var(--fl-ink-3);
+  }
+  .ledger .m-only {
+    display: none;
+  }
+  @media (max-width: 640px) {
+    .ledger th:nth-child(1),
+    .ledger td:nth-child(1),
+    .ledger th:nth-child(5),
+    .ledger td:nth-child(5) {
+      display: none;
+    }
+    .ledger .m-only {
+      display: block;
+      margin-top: 4px;
+    }
+  }
+`;

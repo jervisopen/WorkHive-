@@ -1,0 +1,11 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "framework": null,
+  "installCommand": "cd Client && npm install && cd ../Server && npm install",
+  "buildCommand": "cd Client && CI=false REACT_APP_BACKEND_URL=/api npm run build",
+  "outputDirectory": "Client/build",
+  "rewrites": [
+    { "source": "/api/(.*)", "destination": "/api" },
+    { "source": "/(.*)", "destination": "/index.html" }
+  ]
+}

@@ -1,0 +1,57 @@
+// How each money status reads, in one place, following the wording rules in
+// docs/PAYMENT-ARCHITECTURE.md H.5: never "escrow", "secured", "protected" or "guaranteed";
+// "held by {provider}" only once the provider confirmed the hold; "released" only once it confirmed
+// the release; "in your bank" only with a settlement reference. Always name the provider.
+const money = require('../money');
+
+const providerName = (id) => ({ fake: 'the test provider', payu: 'PayU', cashfree: 'Cashfree', razorpay: 'Razorpay', pinelabs: 'Pine Labs' }[id] || id);
+
+// a provider name can start a sentence ('the test provider is ...'): capital letter after a full stop
+const sentences = (t) => String(t || '').replace(/(^|[.!?]\s+)([a-z])/g, (_, a, b) => a + b.toUpperCase());
+
+// side: 'client' | 'freelancer'. Returns one sentence.
+const moneyWords = (o) => sentences(moneyWordsRaw(o));
+const moneyWordsRaw = ({ m, payment, provider, side, freelancerName = 'the freelancer', startRule = 'fund_then_work' }) => {
+    const P = providerName(provider);
+    const amt = money.rupees(m.amount);
+    const share = money.rupees(m.freelancerShare);
+    const split = payment && payment.splits && payment.splits[0];
+    const you = side === 'freelancer';
+    switch (m.moneyStatus) {
+        case 'unpaid':
+            return you ? (startRule === 'fund_then_work' ? "Not paid yet. Don't start this milestone until it shows as paid." : 'The client pays after approving this milestone.') : 'Not paid yet.';
+        case 'payment_pending':
+            return you ? `The client has started paying. ${P} hasn't confirmed it yet.` : `Checkout opened. If you've already paid, ${P} is confirming it; don't pay again.`;
+        case 'payment_failed':
+            return you ? "The client's payment didn't go through." : "The payment didn't go through. Nothing was charged, or your bank will return it.";
+        case 'paid_to_freelancer':
+            return you ? `The client paid ${amt} into your ${P} account. ${P} settles it to your bank.` : `Paid ${amt} to ${freelancerName} through ${P}. WorkHive doesn't hold this money.`;
+        case 'held_by_provider':
+            return you ? `The client paid. ${P} is holding your share (${share}) until the client approves the work.` : `Paid. ${P} is holding ${freelancerName}'s share (${share}) until you approve the work.`;
+        case 'release_requested':
+            return you ? `Release requested from ${P}. Waiting for it to confirm.` : `Your approval was sent to ${P}. Waiting for it to confirm the release.`;
+        case 'released':
+            return you ? `${P} has released ${share} to you. It hasn't reached your bank yet.` : `${P} released the payment to ${freelancerName}.`;
+        case 'settled': {
+            const ref = split && split.utr ? ` (bank reference ${split.utr})` : '';
+            const on = split && split.settledAt ? ` on ${new Date(split.settledAt).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' })}` : '';
+            return you ? `${share} reached your bank account${on}${ref}.` : `Settled to ${freelancerName}'s bank account${on}.`;
+        }
+        case 'refund_pending':
+            return `A refund of ${amt} to the client is in progress at ${P}. Banks usually take 5 to 7 working days once it's processed.`;
+        case 'refunded':
+            return `${P} refunded ${amt} to the client's original payment method.`;
+        case 'partially_refunded':
+            return `${P} refunded ${money.rupees(m.refundedAmount || 0)} of ${amt} to the client.`;
+        case 'disputed':
+            return 'Under review: a dispute is open on this milestone.';
+        default:
+            return '';
+    }
+};
+
+const WORK_WORDS = {
+    not_started: 'Not started', in_progress: 'In progress', submitted: 'Work submitted', changes_requested: 'Changes asked for', approved: 'Approved', cancelled: 'Cancelled',
+};
+
+module.exports = { providerName, moneyWords, WORK_WORDS, sentences };
