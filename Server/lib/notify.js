@@ -87,52 +87,52 @@ const fromAudit = async (entry) => {
 
         switch (action) {
             case 'contract.offered':
-                return toFreelancer('offer', 'New offer just dropped', `${C} wants to hire you for ${title}. Peep it and decide.`);
+                return toFreelancer('offer', 'New offer', `${C} would like to hire you for ${title}. Have a look and decide.`);
             case 'contract.accepted':
-                return toClient('offer_accepted', `${F} is in`, `They accepted your offer for ${title}. Pay to get things moving.`);
+                return toClient('offer_accepted', 'Offer accepted', `${F} accepted your offer for ${title}. Pay to get things started.`);
             case 'contract.offer_ended':
                 return actor.role === 'client'
-                    ? toFreelancer('offer_ended', 'Offer pulled', `${C} withdrew the offer for ${title}. Plenty more where that came from.`)
-                    : toClient('offer_ended', `${F} passed`, `They declined your offer for ${title}. Plenty more freelancers in town.`);
+                    ? toFreelancer('offer_ended', 'Offer withdrawn', `${C} withdrew the offer for ${title}. There's more work waiting on the board.`)
+                    : toClient('offer_ended', 'Offer declined', `${F} declined your offer for ${title}. Plenty of other freelancers are a search away.`);
             case 'payment.captured':
-                await toClient('paid', 'Payment went through', `${rupees(amount)} for ${title} is paid. You're all set.`);
-                return toFreelancer('funded', 'The bag is secured', upfront
+                await toClient('paid', 'Payment received', `Your payment of ${rupees(amount)} for ${title} went through. You're all set.`);
+                return toFreelancer('funded', "You're funded", upfront
                     ? `${C} paid ${rupees(amount)} for ${title}. Your advance${m && m.advanceAmount ? ` of ${rupees(m.advanceAmount)}` : ''} is yours; the rest unlocks on approval.`
-                    : `${C} paid ${rupees(amount)} for ${title}. Time to cook.`);
+                    : `${C} paid ${rupees(amount)} for ${title}. You're good to start.`);
             case 'payment.failed':
-                return toClient('pay_failed', "Payment didn't go through", `Your payment for ${title} failed. Give it another shot from your dashboard.`);
+                return toClient('pay_failed', "Payment didn't go through", `Your payment for ${title} failed. You can try again from your dashboard.`);
             case 'milestone.started':
-                return toClient('started', `${F} started cooking`, `Work on ${title} has begun.`);
+                return toClient('started', 'Work has started', `${F} started work on ${title}.`);
             case 'milestone.submitted':
-                return toClient('work_sent', 'Work just dropped', `${F} delivered ${title}. Check it, then approve or ask for changes.`);
+                return toClient('work_sent', 'Work delivered', `${F} delivered ${title}. Review it, then approve it or ask for changes.`);
             case 'milestone.changes_requested':
-                return toFreelancer('changes', 'Changes requested', `${C} wants a few changes on ${title}. Read the notes and run it back.`);
+                return toFreelancer('changes', 'Changes requested', `${C} asked for changes on ${title}. Their notes are on your dashboard.`);
             case 'milestone.approved':
-                return toFreelancer('approved', 'Approved. W.', `${C} approved your work on ${title}.`);
+                return toFreelancer('approved', 'Work approved', `${C} approved your work on ${title}. Nicely done.`);
             case 'milestone.released': {
                 const auto = after.by === 'auto';
                 const amt = after.amount ? rupees(after.amount) : 'The rest';
-                if (auto) await toClient('auto_released', 'Payment auto-released', `7 days passed without a reply, so ${amt} for ${title} went to ${F} and the final files are open.`);
-                return toFreelancer('released', 'Payday', `${amt} for ${title} is released to you${auto ? ' (auto-released after 7 days)' : `. ${C} approved it`}.`);
+                if (auto) await toClient('auto_released', 'Payment released automatically', `7 days passed without a review, so ${amt} for ${title} went to ${F} and the final files are open.`);
+                return toFreelancer('released', 'Payment released', `${amt} for ${title} has been released to you${auto ? ' automatically after 7 days' : `. ${C} approved it`}. Nicely done.`);
             }
             case 'dispute.opened':
-                return other('dispute', 'Dispute opened', `${who} opened a dispute on ${title}. The held money is frozen until it's sorted.`);
+                return other('dispute', 'Dispute opened', `${who} opened a dispute on ${title}. The held amount stays frozen until it's resolved.`);
             case 'dispute.offer':
-                return other('dispute_offer', 'New split offer', `${who} offered ${rupees(after.toFreelancer)} to ${F} on ${title}. Accept it or counter.`);
+                return other('dispute_offer', 'New split offer', `${who} proposed ${rupees(after.toFreelancer)} to ${F} on ${title}. Accept it or suggest another split.`);
             case 'dispute.offer_declined':
-                return other('dispute_declined', 'Offer turned down', `${who} said no to the split on ${title}. Try another number.`);
+                return other('dispute_declined', 'Split offer declined', `${who} declined the split on ${title}. You can suggest a different one.`);
             case 'dispute.settled':
             case 'dispute.decided': {
-                const t = action === 'dispute.decided' ? 'WorkHive made the call' : 'Dispute settled';
+                const t = action === 'dispute.decided' ? 'WorkHive decided the dispute' : 'Dispute settled';
                 const b = `${title}: ${rupees(after.toFreelancer || 0)} to ${F}, ${rupees(after.toClient || 0)} back to ${C}.`;
                 await toClient('dispute_done', t, b);
                 return toFreelancer('dispute_done', t, b);
             }
             case 'refund.processed':
-                await toClient('refunded', 'Refund landed', `${rupees(amount)} for ${title} is back with you.`);
+                await toClient('refunded', 'Refund processed', `${rupees(amount)} for ${title} is on its way back to you.`);
                 return toFreelancer('refunded', 'Refund processed', `${rupees(amount)} went back to ${C} for ${title}.`);
             case 'refund.failed':
-                return toClient('refund_failed', 'Refund hit a snag', `The refund for ${title} failed. WorkHive is looking into it.`);
+                return toClient('refund_failed', 'Refund delayed', `The refund for ${title} didn't go through. WorkHive is looking into it.`);
             default:
                 return undefined;
         }

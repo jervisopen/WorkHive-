@@ -296,7 +296,7 @@ router.post('/jobs/:id/proposals', authenticate, needSide('freelancer'), wrap(as
         await Proposal.updateOne({ _id: p._id, status: 'pending' }, { $set: { status: 'declined' } });
         return fail(res, 409, "This job was removed while you were sending your proposal.");
     }
-    await notify(job.postedBy, { side: 'client', kind: 'proposal', title: 'New proposal in', body: `${await nameOf(req.userId)} wants to work on ${q(job.title)} for ₹${rupees.toLocaleString('en-IN')}. Take a look.`, link: '/Dashboard', key: `proposal:${p._id}` });
+    await notify(job.postedBy, { side: 'client', kind: 'proposal', title: 'New proposal', body: `${await nameOf(req.userId)} sent a proposal for ${q(job.title)} at ₹${rupees.toLocaleString('en-IN')}. Take a look.`, link: '/Dashboard', key: `proposal:${p._id}` });
     res.status(201).json(p);
 }));
 
@@ -316,7 +316,7 @@ router.post('/proposals/:id/decline', authenticate, wrap(async (req, res) => {
     const p = await loadProposal(req, res, 'client'); if (!p) return;
     p.status = 'declined'; await p.save();
     const job = await Job.findById(p.job).select('title').lean();
-    await notify(p.freelancer, { side: 'freelancer', kind: 'proposal_declined', title: 'Not this time', body: `${await nameOf(p.client)} went with someone else for ${q(job && job.title)}. Next one's yours.`, key: `proposal_declined:${p._id}` });
+    await notify(p.freelancer, { side: 'freelancer', kind: 'proposal_declined', title: 'Proposal not selected', body: `${await nameOf(p.client)} chose another freelancer for ${q(job && job.title)}. The next one could be yours.`, key: `proposal_declined:${p._id}` });
     res.json(p);
 }));
 // Hiring: the proposal is claimed first, then the job, each in one database step, so a double
@@ -369,7 +369,7 @@ router.post('/proposals/:id/accept', authenticate, needSide('client'), wrap(asyn
         throw err;
     }
     await Proposal.updateMany({ job: job._id, status: 'pending', _id: { $ne: p._id } }, { status: 'declined' });
-    await notify(p.freelancer, { side: 'freelancer', kind: 'hired', title: "You're hired!", body: `${await nameOf(p.client)} picked you for ${q(job.title)}. Main character energy.`, key: `hired:${contract._id}` });
+    await notify(p.freelancer, { side: 'freelancer', kind: 'hired', title: "You're hired", body: `${await nameOf(p.client)} hired you for ${q(job.title)}. Congratulations!`, key: `hired:${contract._id}` });
     res.status(201).json(publicContract(await withPeople(Contract.findById(contract._id))));
 }));
 
@@ -651,7 +651,7 @@ router.post('/contracts/:id/submit', authenticate, wrap(async (req, res) => {
     if (c.flow === 'direct') {
         const done = await step(c._id, { flow: 'direct', status: 'active' }, { $set: { status: 'delivered', deliveredAt: new Date(), ...keep }, $push: { events: submitted } });
         if (done) {
-            await notify(c.client._id || c.client, { side: 'client', kind: 'work_sent', title: 'Work just dropped', body: `${await nameOf(c.freelancer._id || c.freelancer)} delivered ${q(c.title)}. Check it out.` });
+            await notify(c.client._id || c.client, { side: 'client', kind: 'work_sent', title: 'Work delivered', body: `${await nameOf(c.freelancer._id || c.freelancer)} delivered ${q(c.title)}. Have a look.` });
             return res.json(publicContract(done));
         }
         const now = await reload(c._id);
@@ -683,7 +683,7 @@ router.post('/contracts/:id/changes', authenticate, wrap(async (req, res) => {
     if (raw.trim().length > 2000) return fail(res, 422, 'Keep the note under 2,000 characters. Send longer details as a message.', { field: 'note' });
     const done = await step(c._id, { flow: 'direct', status: 'delivered' }, { $set: { status: 'active' }, $push: { events: event('client', 'changes_requested', note) } });
     if (done) {
-        await notify(c.freelancer._id || c.freelancer, { side: 'freelancer', kind: 'changes', title: 'Changes requested', body: `${await nameOf(c.client._id || c.client)} wants a few changes on ${q(c.title)}. Run it back.` });
+        await notify(c.freelancer._id || c.freelancer, { side: 'freelancer', kind: 'changes', title: 'Changes requested', body: `${await nameOf(c.client._id || c.client)} asked for changes on ${q(c.title)}. Their notes are on your dashboard.` });
         return res.json(publicContract(done));
     }
     const now = await reload(c._id);
@@ -704,7 +704,7 @@ router.post('/contracts/:id/complete', authenticate, wrap(async (req, res) => {
     if (c.flow !== 'direct') return fail(res, 409, 'This is an older project (from before 19 Dec 2026). To finish it, release the payment.', LEGACY_STEP);
     const done = await step(c._id, { flow: 'direct', status: 'delivered' }, { $set: { status: 'completed', completedAt: new Date() }, $push: { events: event('client', 'completed', 'Marked complete') } });
     if (done) {
-        await notify(c.freelancer._id || c.freelancer, { side: 'freelancer', kind: 'approved', title: 'Project complete. W.', body: `${await nameOf(c.client._id || c.client)} marked ${q(c.title)} complete.` });
+        await notify(c.freelancer._id || c.freelancer, { side: 'freelancer', kind: 'approved', title: 'Project complete', body: `${await nameOf(c.client._id || c.client)} marked ${q(c.title)} complete. Nicely done.` });
         return res.json(publicContract(done));
     }
     const now = await reload(c._id);
