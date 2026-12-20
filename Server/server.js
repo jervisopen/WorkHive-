@@ -81,7 +81,7 @@ app.get('/', (req, res) => {
 // POST /Jobs lives in router/market.js: it records who posted the job.
 
 app.get('/JobsFetch', async (req, res) => {
-    const JobsFetch = await FJSchema.find({});
+    const JobsFetch = await FJSchema.find({ deletedAt: null });
     res.json({
         data: JobsFetch
     })

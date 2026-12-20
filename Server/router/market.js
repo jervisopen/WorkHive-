@@ -238,7 +238,7 @@ router.post('/Jobs', wrap(async (req, res) => {
 // What the signed-in user can do on a job page
 router.get('/jobs/:id/me', authenticate, wrap(async (req, res) => {
     if (!isId(req.params.id)) return fail(res, 404, "That job doesn't exist.");
-    const job = await Job.findById(req.params.id).lean(); if (!job) return fail(res, 404, "That job doesn't exist.");
+    const job = await Job.findOne({ _id: req.params.id, deletedAt: null }).lean(); if (!job) return fail(res, 404, "That job doesn't exist.");
     const owner = String(job.postedBy || '') === String(req.userId);
     const mine = owner ? null : await Proposal.findOne({ job: job._id, freelancer: req.userId }).sort({ createdAt: -1 }).lean();
     const count = owner ? await Proposal.countDocuments({ job: job._id, status: 'pending' }) : undefined;
@@ -249,15 +249,34 @@ router.post('/jobs/:id/close', authenticate, wrap(async (req, res) => {
     if (!isId(req.params.id)) return fail(res, 404, "That job doesn't exist.");
     const job = await Job.findById(req.params.id); if (!job) return fail(res, 404, "That job doesn't exist.");
     if (String(job.postedBy) !== String(req.userId)) return fail(res, 403, "Only the person who posted this job can close it.");
-    job.status = 'closed'; await job.save();
+    const closed = await Job.findOneAndUpdate({ _id: job._id, postedBy: req.userId, deletedAt: null, status: { $ne: 'hired' } }, { $set: { status: 'closed' } }, { new: true });
+    if (!closed) return fail(res, 409, "This job is already hired or removed.");
     await Proposal.updateMany({ job: job._id, status: 'pending' }, { status: 'declined' });
-    res.json(job);
+    res.json(closed);
+}));
+
+router.delete('/jobs/:id', authenticate, needSide('client'), wrap(async (req, res) => {
+    if (!isId(req.params.id)) return fail(res, 404, "That job doesn't exist.");
+    const job = await Job.findById(req.params.id).lean();
+    if (!job) return fail(res, 404, "That job doesn't exist.");
+    if (String(job.postedBy) !== String(req.userId)) return fail(res, 403, "Only the person who posted this job can delete it.");
+    if (!job.deletedAt) {
+        if (job.status === 'hired' || await Contract.exists({ job: job._id, status: { $nin: ['completed', 'cancelled', 'released', 'refunded'] } })) {
+            return fail(res, 409, "This job has a hire or an ongoing project. Finish or call off the project first.");
+        }
+        // Claim the job atomically against hiring. Keep the reference for proposals and project history.
+        const removed = await Job.updateOne({ _id: job._id, postedBy: req.userId, deletedAt: null, status: { $ne: 'hired' } }, { $set: { status: 'closed', deletedAt: new Date() } });
+        if (!removed.modifiedCount && !(await Job.exists({ _id: job._id, deletedAt: { $ne: null } }))) return fail(res, 409, "This job changed while you were deleting it. Refresh your dashboard.");
+    }
+    // Also finish this step on retries if a previous request stopped after removing the listing.
+    await Proposal.updateMany({ job: job._id, status: 'pending' }, { $set: { status: 'declined' } });
+    res.json({ deleted: true });
 }));
 
 // ------------------------------------------------------------ proposals
 router.post('/jobs/:id/proposals', authenticate, needSide('freelancer'), wrap(async (req, res) => {
     if (!isId(req.params.id)) return fail(res, 404, "That job doesn't exist.");
-    const job = await Job.findById(req.params.id); if (!job) return fail(res, 404, "That job doesn't exist.");
+    const job = await Job.findOne({ _id: req.params.id, deletedAt: null }); if (!job) return fail(res, 404, "That job doesn't exist.");
     if (!job.postedBy) return fail(res, 409, "This job was posted before proposals were possible, so it can't take one.");
     if (String(job.postedBy) === String(req.userId)) return fail(res, 409, "You posted this job, so you can't send a proposal for it.");
     if (job.status === 'hired' || job.status === 'closed') return fail(res, 409, "This job isn't taking proposals any more.");
@@ -271,6 +290,11 @@ router.post('/jobs/:id/proposals', authenticate, needSide('freelancer'), wrap(as
     const advancePct = b.advancePct == null || b.advancePct === '' ? 30 : Number(b.advancePct);
     if (!Number.isInteger(advancePct) || advancePct < 10 || advancePct > 50) return fail(res, 422, 'Choose an advance between 10% and 50%.');
     const p = await new Proposal({ job: job._id, freelancer: req.userId, client: job.postedBy, amount: toPaise(rupees), duration, coverLetter: coverLetter.slice(0, 4000), advancePct }).save();
+    // A delete can happen between checking the job and saving the proposal.
+    if (await Job.exists({ _id: job._id, deletedAt: { $ne: null } })) {
+        await Proposal.updateOne({ _id: p._id, status: 'pending' }, { $set: { status: 'declined' } });
+        return fail(res, 409, "This job was removed while you were sending your proposal.");
+    }
     res.status(201).json(p);
 }));
 
@@ -321,7 +345,7 @@ router.post('/proposals/:id/accept', authenticate, needSide('client'), wrap(asyn
         const was = { declined: 'declined', withdrawn: 'withdrawn by the freelancer' }[now && now.status] || 'closed';
         return fail(res, 409, `This proposal was already ${was}, so it can't be accepted. Pick another proposal, or post the job again.`);
     }
-    const job = await Job.findOneAndUpdate({ _id: p.job, status: { $nin: ['hired', 'closed'] } }, { $set: { status: 'hired' } }, { new: true });
+    const job = await Job.findOneAndUpdate({ _id: p.job, deletedAt: null, status: { $nin: ['hired', 'closed'] } }, { $set: { status: 'hired' } }, { new: true });
     if (!job) {
         await Proposal.updateOne({ _id: p._id, status: 'accepted' }, { $set: { status: 'declined' } });
         return fail(res, 409, 'This job has already been filled or closed, so no one else can be hired for it.');
@@ -354,13 +378,13 @@ router.get('/dashboard', authenticate, wrap(async (req, res) => {
     const uid = req.userId;
     // older hires of this person that never had a payment attempt now work like new projects
     await switchUntouched(Contract, { $or: [{ client: uid }, { freelancer: uid }] });
-    const jobs = await Job.find({ postedBy: uid }).sort({ createdAt: -1 }).lean();
+    const jobs = await Job.find({ postedBy: uid, deletedAt: null }).sort({ createdAt: -1 }).lean();
     const [received, sent, contracts] = await Promise.all([
         // a client weighs a proposal with the freelancer's public profile beside it (the same fields
         // their public profile page shows; never contact details)
         Proposal.find({ job: { $in: jobs.map((j) => j._id) } }).populate('freelancer', PEOPLE + ' deleted ' + PROFILE_GLANCE).sort({ createdAt: -1 }).lean(),
         // a freelancer sees who the client is, by name only
-        Proposal.find({ freelancer: uid }).populate('job', 'title price category status').populate('client', 'name firstName lastName deleted').sort({ createdAt: -1 }).lean(),
+        Proposal.find({ freelancer: uid }).populate('job', 'title price category status deletedAt').populate('client', 'name firstName lastName deleted').sort({ createdAt: -1 }).lean(),
         Contract.find({ $or: [{ client: uid }, { freelancer: uid }] }).populate('client freelancer', PEOPLE + ' payout').sort({ updatedAt: -1 }),
     ]);
     res.json({

@@ -46,6 +46,7 @@ const FJSchema = new mongoose.Schema({
     // who posted it (jobs posted before accounts were linked have none), and whether it's still open
     postedBy: { type: mongoose.Schema.Types.ObjectId, ref: 'Users', index: true },
     status: { type: String, enum: ['open', 'hired', 'closed'], default: 'open' },
+    deletedAt: Date, // removed from listings; proposal and project history retain the job reference
 
 }, {
     timestamps: true

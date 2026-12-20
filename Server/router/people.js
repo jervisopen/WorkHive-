@@ -53,8 +53,8 @@ const statsFor = async (user) => {
     const id = user._id;
     if (user.role === 'client') {
         const [jobsPosted, openJobs, hires, completed, funded] = await Promise.all([
-            Job.countDocuments({ postedBy: id }),
-            Job.find({ postedBy: id, status: 'open' }).sort({ createdAt: -1 }).limit(10).select('title budget price payType category createdAt deadline').lean(),
+            Job.countDocuments({ postedBy: id, deletedAt: null }),
+            Job.find({ postedBy: id, status: 'open', deletedAt: null }).sort({ createdAt: -1 }).limit(10).select('title budget price payType category createdAt deadline').lean(),
             Contract.countDocuments({ client: id, status: { $ne: 'cancelled' } }),
             Contract.countDocuments({ client: id, status: { $in: DONE } }),
             Contract.countDocuments({ client: id, status: { $in: ['in_escrow', 'submitted', 'released'] } }),
@@ -135,7 +135,7 @@ router.get('/freelancers', wrap(async (req, res) => {
 // ---- one job, with who is hiring
 router.get('/jobs/:id', wrap(async (req, res) => {
     if (!isId(req.params.id)) return fail(res, 404, "That job doesn't exist.");
-    const job = await Job.findById(req.params.id).lean();
+    const job = await Job.findOne({ _id: req.params.id, deletedAt: null }).lean();
     if (!job) return fail(res, 404, "That job doesn't exist.");
     let client = null;
     if (job.postedBy) {

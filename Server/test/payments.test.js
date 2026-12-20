@@ -438,3 +438,42 @@ test('upfront disputes freeze release; an expired untouched review releases once
         assert.ok(await ledgerBalanced());
     } finally { process.env.PAYMENTS_MODEL = 'd_split_hold'; }
 });
+
+test('only the owner can delete an unfilled job and its listing disappears', async () => {
+    const proposal = await makeProposal(880);
+    const path = `/jobs/${proposal.job}`;
+    assert.equal((await call(null, 'DELETE', path)).status, 401);
+    assert.equal((await call(stranger, 'DELETE', path)).status, 403);
+    assert.equal((await call(freelancer, 'DELETE', path)).status, 403);
+    assert.equal((await call(client, 'DELETE', path)).status, 200);
+    assert.equal((await call(client, 'DELETE', path)).status, 200, 'retry is safe');
+    assert.equal((await call(null, 'GET', path)).status, 404);
+    assert.equal((await call(client, 'GET', path + '/me')).status, 404);
+    assert.equal((await call(freelancer, 'POST', path + '/proposals', { amount: 500, coverLetter: 'A valid proposal describing the work.' })).status, 404);
+    const dashboard = await call(client, 'GET', '/dashboard');
+    assert.equal(dashboard.status, 200);
+    assert.ok(!dashboard.data.jobs.some((job) => job._id === String(proposal.job)));
+    const listings = await call(null, 'GET', '/JobsFetch');
+    assert.equal(listings.status, 200);
+    assert.ok(!listings.data.data.some((job) => job._id === String(proposal.job)));
+    const record = await Job.findById(proposal.job).lean();
+    assert.ok(record.deletedAt);
+    assert.equal(record.status, 'closed');
+    assert.equal((await Proposal.findById(proposal._id).lean()).status, 'declined');
+    const sent = await call(freelancer, 'GET', '/dashboard');
+    const retained = sent.data.proposalsSent.find((p) => p._id === String(proposal._id));
+    assert.equal(retained.status, 'declined');
+    assert.ok(retained.job.deletedAt);
+    assert.equal((await call(client, 'POST', `/proposals/${proposal._id}/accept`)).status, 409);
+    assert.equal((await call(client, 'POST', '/payments/offers', { proposal: proposal._id, milestones: [{ title: 'Work', amount: 880 }] })).status, 409);
+});
+
+test('deleting a hired job is rejected while its project is active', async () => {
+    const proposal = await makeProposal(880);
+    const hired = await call(client, 'POST', `/proposals/${proposal._id}/accept`);
+    assert.equal(hired.status, 201);
+    assert.equal((await call(client, 'DELETE', `/jobs/${proposal.job}`)).status, 409);
+    assert.equal((await call(client, 'POST', `/jobs/${proposal.job}/close`)).status, 409);
+    assert.equal((await Job.findById(proposal.job).lean()).status, 'hired');
+    assert.equal((await Contract.findById(hired.data._id).lean()).status, 'active');
+});

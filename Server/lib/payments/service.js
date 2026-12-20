@@ -103,7 +103,7 @@ const createOffer = async ({ client, proposalId, milestones, terms, meta }) => {
 
     const claimed = await Proposal.findOneAndUpdate({ _id: p._id, status: 'pending' }, { $set: { status: 'accepted' } }, { new: true });
     if (!claimed) no(409, 'This proposal is no longer open.');
-    const job = await Job.findOneAndUpdate({ _id: p.job, status: { $nin: ['hired', 'closed'] } }, { $set: { status: 'hired' } }, { new: true });
+    const job = await Job.findOneAndUpdate({ _id: p.job, deletedAt: null, status: { $nin: ['hired', 'closed'] } }, { $set: { status: 'hired' } }, { new: true });
     if (!job) { await Proposal.updateOne({ _id: p._id, status: 'accepted' }, { $set: { status: 'pending' } }); no(409, 'This job has already been filled or closed.'); }
     let c;
     try {

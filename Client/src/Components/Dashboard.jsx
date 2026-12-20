@@ -211,6 +211,7 @@ const Dashboard = () => {
         return r;
       }),
     closeJob: (j) => run(() => api("POST", `/jobs/${j._id}/close`), "Job closed.", `${j._id}:close`),
+    deleteJob: (j) => run(() => api("DELETE", `/jobs/${j._id}`), "Job deleted.", `${j._id}:delete`),
     // ---- older projects only
     payTest: (c) => run(() => api("POST", `/contracts/${c._id}/pay/test`), "Paid with test money. Nothing was charged.", `${c._id}:paytest`),
     payCrypto: async (c) => {
@@ -530,10 +531,15 @@ const Dashboard = () => {
                                             ))}
                                           </ul>
                                         )}
-                                        {(j.status === "open" || !j.status) && (
+                                        {j.status !== "hired" && (
                                           <div className="actions">
-                                            {!ps.length && <p className="hint">No proposals yet. Freelancers see this job on Find jobs.</p>}
-                                            <Confirm label="Close job" question="Close this job? Waiting proposals will be declined." yes="Close job" tone="line" k={`${j._id}:close`} run={() => act.closeJob(j)} disabled={busy} />
+                                            {(j.status === "open" || !j.status) && (
+                                              <>
+                                                {!ps.length && <p className="hint">No proposals yet. Freelancers see this job on Find jobs.</p>}
+                                                <Confirm label="Close job" question="Close this job? Waiting proposals will be declined." yes="Close job" tone="line" k={`${j._id}:close`} run={() => act.closeJob(j)} disabled={busy} />
+                                              </>
+                                            )}
+                                            <Confirm label="Delete job" question="Delete this job? It will be removed from your listings and Find jobs, and waiting proposals will be declined." yes="Delete job" tone="line" k={`${j._id}:delete`} run={() => act.deleteJob(j)} disabled={busy} />
                                           </div>
                                         )}
                                       </li>
@@ -604,7 +610,7 @@ const Dashboard = () => {
                                   {data.proposalsSent.map((p) => (
                                     <li key={p._id} className="sent fl-card">
                                       <div className="p-head">
-                                        <strong>{p.job ? <Link to={`/FindJobs/${p.job._id}`}>{p.job.title}</Link> : "A removed job"}</strong>
+                                        <strong>{p.job ? p.job.deletedAt ? p.job.title : <Link to={`/FindJobs/${p.job._id}`}>{p.job.title}</Link> : "A removed job"}</strong>
                                         <span>
                                           {rupees(p.amount)}
                                           {p.duration ? ` · ${p.duration}` : ""}
@@ -614,7 +620,7 @@ const Dashboard = () => {
                                       <p className="who">
                                         {p.client && p.client.name ? `Client: ${nameOf(p.client)}` : "Client: a removed account"}
                                         {p.createdAt ? ` · Sent ${when(p.createdAt)}` : ""}
-                                        {p.job ? ` · Job ${p.job.status === "hired" ? "filled" : p.job.status === "closed" ? "closed" : "open"}` : ""}
+                                        {p.job ? ` · Job ${p.job.deletedAt ? "removed" : p.job.status === "hired" ? "filled" : p.job.status === "closed" ? "closed" : "open"}` : ""}
                                       </p>
                                       <div className="actions">
                                         {p.status === "accepted" && (
