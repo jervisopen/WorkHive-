@@ -19,7 +19,7 @@ const email = (name, code) => ({
     text: `Hi ${name || 'there'},\n\nYour WorkHive confirmation code is ${code}.\nIt works for 10 minutes. If you didn't sign up, you can ignore this email.\n\nWorkHive`,
     html: `<div style="font-family:Arial,sans-serif;background:#f7f2ea;padding:32px 16px">
   <div style="max-width:440px;margin:0 auto;background:#fffdf9;border-radius:20px;padding:32px;color:#171310">
-    <p style="margin:0 0 20px;font-size:22px;font-weight:800">freelan<span style="color:#e5582a">sters</span></p>
+    <p style="margin:0 0 20px;font-size:22px;font-weight:800">Work<span style="color:#9b610d">Hive</span></p>
     <p style="margin:0 0 8px;font-size:16px">Hi ${String(name || 'there').replace(/[<>&"]/g, '')},</p>
     <p style="margin:0 0 20px;font-size:16px;color:#564d43">Here is your confirmation code. It works for 10 minutes.</p>
     <p style="margin:0 0 20px;font-size:36px;font-weight:800;letter-spacing:8px;font-family:Courier,monospace">${code}</p>

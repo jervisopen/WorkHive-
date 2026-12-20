@@ -3,6 +3,7 @@
 // MAIL_FROM (e.g. "WorkHive <you@gmail.com>"; defaults to SMTP_USER).
 // Local runs without SMTP print the email to the server log instead.
 const nodemailer = require('nodemailer');
+const addressparser = require('nodemailer/lib/addressparser');
 
 const configured = () => Boolean(process.env.SMTP_HOST && process.env.SMTP_USER && process.env.SMTP_PASS);
 const live = () => Boolean(process.env.VERCEL || process.env.NODE_ENV === 'production');
@@ -24,7 +25,12 @@ const getTransport = () => {
 };
 
 // Brevo's SMTP login (…@smtp-brevo.com) can't be the sender, so MAIL_FROM must be set with it.
-const fromAddress = () => process.env.MAIL_FROM || (/@smtp-brevo\.com$/i.test(process.env.SMTP_USER || '') ? '' : `WorkHive <${process.env.SMTP_USER}>`);
+// Preserve the verified sender mailbox, while always using the current WorkHive display name.
+const fromAddress = () => {
+    const configuredSender = process.env.MAIL_FROM || (/@smtp-brevo\.com$/i.test(process.env.SMTP_USER || '') ? '' : process.env.SMTP_USER || '');
+    const addresses = addressparser(configuredSender);
+    return addresses.length === 1 && addresses[0].address ? { name: 'WorkHive', address: addresses[0].address } : null;
+};
 
 // Can this server send email? Live servers must have SMTP; local ones fall back to the log.
 const ready = () => (configured() && Boolean(fromAddress())) || (!configured() && !live());
