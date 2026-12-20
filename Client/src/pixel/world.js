@@ -7,8 +7,9 @@ import { Pix, rgb, rng, noise1, dither, sprite, blit } from "./engine";
 const NIGHT = {
   // deep blue overhead, through violet, to a magenta glow on the horizon
   sky: ["#060a22", "#091030", "#0d173e", "#13204c", "#1f2459", "#352661", "#532867", "#77306c", "#9a3d6c"],
-  // the aurora's curtains, from the bright lower edge up to the faint top
-  aurora: [["#6cf5a8", "#3fdcc4", "#3aa6e0", "#8a6cff"], ["#ff7eb6", "#c46cff", "#6f7dff", "#3fdcc4"]],
+  // the aurora in stepped bands: a pale mint hem at the bottom, through green and teal, up into
+  // the night's own violet so its top melts into the sky
+  aurora: ["#d4ffe6", "#8cf5bd", "#4fdc9e", "#2fb592", "#228a8a", "#226480", "#2a4577", "#30306b"],
   star: "#f6f0e4",
   starDim: "#a99fdc",
   moon: "#fff1c9",
@@ -176,9 +177,11 @@ const cloud = (px, x, y, w) => {
   const pw = Math.round(w * 0.4), px0 = x + Math.round(w * 0.2);
   for (let j = 1; j < 3; j++) for (let i = j === 1 ? 1 : 0; i < pw - (j === 1 ? 1 : 0); i++) px.set(px0 + i, y - j, rgb(C.cloud));
 };
-// The northern lights: two rippling curtains, painted only over the sky so hills, houses and the
-// moon stay in front. Bright at the lower edge, fading upwards, with moving rays; dithered so it
-// stays pixel art. Drawn every frame, before the stars, so the stars shine through it.
+// The northern lights: one long curtain hanging low over the far hills, painted only over the sky so
+// the hills, houses and moon stay in front of it. Drawn the way pixel artists draw it: solid stepped
+// colour bands and vertical rays, not a soft gradient, with a checker fade only in its top two rows.
+// Where it's strong its rays reach higher and its hem is lit; where it's weak it starts a few steps
+// darker. It drifts and shimmers slowly. Drawn every frame, before the stars, so stars shine over it.
 let skyKeys = null, skyKeysFor = null;
 const isSky = (c) => {
   if (skyKeysFor !== C.sky) {
@@ -187,47 +190,40 @@ const isSky = (c) => {
   }
   return skyKeys.has(c);
 };
-const CURTAINS = [
-  { seed: 901, base: 0.34, amp: 0.08, len: 0.24, freq: 0.011, speed: 1, x0: 0.02, x1: 0.78, glow: 0.62, colours: 0 },
-  { seed: 911, base: 0.22, amp: 0.06, len: 0.16, freq: 0.017, speed: -0.6, x0: 0.35, x1: 1.02, glow: 0.55, colours: 1 },
-];
-const auroraNoise = CURTAINS.map((c) => [noise1(c.seed), noise1(c.seed + 1)]);
-// `calm` (optional) is an oval, in fractions of the scene, where the aurora fades away: Home keeps
-// it from running behind the headline.
-const aurora = (px, f, calm) => {
-  if (!C.aurora) return;
-  const { W, H } = px;
-  const t = f * 0.03;
-  CURTAINS.forEach((c, k) => {
-    const [wave, rays] = auroraNoise[k];
-    const cols = C.aurora[c.colours].map(rgb);
-    for (let x = 0; x < W; x++) {
-      const u = (x / W - c.x0) / (c.x1 - c.x0);
-      if (u <= 0 || u >= 1) continue;
-      const env = Math.sin(Math.PI * u); // fades in and out along its length
-      const edge = H * (c.base + c.amp * (wave(x * c.freq + t * c.speed) * 2 - 1));
-      const ray = 0.45 + 0.55 * rays(x * 0.18 + t * 2.2 * c.speed);
-      const len = H * c.len * (0.55 + 0.45 * ray);
-      const y0 = Math.max(0, Math.floor(edge - len)), y1 = Math.min(H - 1, Math.floor(edge));
-      for (let y = y0; y <= y1; y++) {
-        const i = y * W + x;
-        if (!isSky(px.d[i])) continue;
-        const h = (edge - y) / len; // 0 at the bright edge, 1 at the top
-        let a = Math.pow(1 - h, 1.4) * ray * env * c.glow;
-        if (edge - y < 1) a *= 0.7;
-        if (calm) {
-          const dx = (x / W - calm.cx) / calm.rx, dy = (y / H - calm.cy) / calm.ry;
-          a *= Math.max(0, Math.min(1, (dx * dx + dy * dy - 0.55) / 0.6));
-        }
-        if (!dither(x, y, a)) continue;
-        px.d[i] = cols[Math.min(cols.length - 1, Math.floor(h * cols.length))];
-      }
+const fold = noise1(901), sway = noise1(902), rays = noise1(903);
+// band: { edge, rise, wave } in art pixels: where its lower edge hangs, how tall it can rise, how
+// far the edge ripples.
+const aurora = (px, f, band) => {
+  if (!C.aurora || !band) return;
+  const { W } = px;
+  const steps = C.aurora.map(rgb), n = steps.length;
+  const t = f * 0.02;
+  for (let x = 0; x < W; x++) {
+    const u = x / W;
+    // strength along its length: folds that slide slowly, softened towards both sides of the sky
+    const ends = Math.min(1, u / 0.1, (1 - u) / 0.1);
+    const s = Math.max(0, Math.min(1, (0.15 + 0.95 * fold(x * 0.012 + t * 0.15)) * ends));
+    if (s < 0.08) continue;
+    const edge = Math.round(band.edge + band.wave * (sway(x * 0.02 + t * 0.4) * 2 - 1));
+    // rays: columns of slightly different heights that shimmer, with every third column a shade darker
+    const r = 0.55 + 0.45 * rays(x * 0.32 + t * 1.1);
+    const len = Math.max(2, Math.round(band.rise * s * r));
+    const first = s > 0.72 ? 0 : s > 0.45 ? 1 : 2;
+    const dark = x % 3 === 2 ? 1 : 0;
+    for (let j = 0; j <= len; j++) {
+      const y = edge - j;
+      if (y < 0) break;
+      const i = y * W + x;
+      if (!isSky(px.d[i])) continue;
+      if (j >= len - 1 && dither(x, y, 0.5)) continue; // the top two rows fade out in a checker
+      const k = Math.min(n - 1, first + dark + Math.floor((j / (len + 1)) * (n - first)));
+      px.d[i] = steps[k];
     }
-  });
+  }
 };
 
-const drawStars = (px, stars, f, calm, noAurora) => {
-  if (!C.day && !noAurora) aurora(px, f, calm);
+const drawStars = (px, stars, f, band) => {
+  if (!C.day) aurora(px, f, band);
   if (C.day) {
     // drifting clouds (every fifth star becomes one) and a pair of birds
     stars.forEach((s, i) => {
@@ -495,7 +491,7 @@ const bandScene = ({ W = 120, H = 80, seed, ground = 62, still, frame, alt }) =>
       if (still) still(px);
     },
     frame(px, f) {
-      drawStars(px, stars, f);
+      drawStars(px, stars, f, { edge: ground - 10, rise: 20, wave: 2 });
       if (frame) frame(px, f);
     },
   };
@@ -545,12 +541,14 @@ export const SCENES = {
       o.rock = { x: Math.round(W * (narrow ? 0.03 : 0.16)), y: g + 4 };
       rock(px, o.rock.x, o.rock.y + 6, 14, 7);
       o.g = g;
+      // the aurora hangs behind the far ridge, below the headline
+      o.aurora = { edge: Math.round(top + L * 0.55), rise: Math.round(L * 0.42), wave: Math.max(2, Math.round(L * 0.03)) };
       o.lamp = { x: bx + 12, y: g - 10 };
     },
     frame(px, f, o) {
       const mood = o.mood || {};
       // the words sit in the middle of the sky; on phones they fill the width
-      drawStars(px, o.stars, f, px.W < 200 ? { cx: 0.5, cy: 0.36, rx: 0.9, ry: 0.26 } : { cx: 0.5, cy: 0.34, rx: 0.36, ry: 0.22 });
+      drawStars(px, o.stars, f, o.aurora);
       // Windows walk to their target (one per matching job) in a quick scattered cascade: a few
       // a frame, so any change lands in about half a second. Reduced motion jumps straight there.
       const target = o.lit == null ? 0 : o.lit;
@@ -798,7 +796,7 @@ SCENES.journey = {
     const st = (o.mood && o.mood.state) || "active";
     if (!(o.mood && o.mood.legacy)) return directFrame(px, f, o, st);
     const held = st === "in_escrow" || st === "submitted";
-    drawStars(px, o.stars, f, null, true); // a calm sky: the strip is about the money
+    drawStars(px, o.stars, f); // no aurora: the strip is about the money
     // the path: dots along the ground, lit (honey) as far as the money has gone
     const y = o.g + 2, jx = o.jar.x + 4;
     const lit = (x) => (held ? x <= jx : st === "released" ? true : st === "refunded" ? x <= jx : false);
@@ -844,7 +842,7 @@ SCENES.journey = {
 // active: the freelancer types, the path is dark. delivered: the parcel has crossed to the client,
 // the path is lit. completed: both wave over the parcel. cancelled: both stand, nothing travels.
 function directFrame(px, f, o, st) {
-  drawStars(px, o.stars, f, null, true);
+  drawStars(px, o.stars, f);
   const y = o.g + 2;
   const sent = st === "delivered" || st === "completed";
   for (let x = 16; x < px.W - 14; x += 3) px.set(x, y, rgb(sent ? C.noteGold : C.path));
