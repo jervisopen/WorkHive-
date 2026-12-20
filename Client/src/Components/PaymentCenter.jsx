@@ -90,8 +90,10 @@ function WalletPanel({ wallet, refresh, onNotice }) {
           <div key={b.provider} className="wallet-balance">
             <h4>{providerName(b.provider)}</h4>
             <span className="minor">Available to withdraw</span>
-            <strong className="balance">{rupees(b.available)}</strong>
-            {b.provider === "coinbase" && <span className="minor">≈ {(b.available / 8800).toFixed(4)} USDC at the demo rate</span>}
+            <div className="balance-display">
+              <strong className="balance">{rupees(b.available)}</strong>
+              {b.provider === "coinbase" && <span className="minor">≈ {(b.available / 8800).toFixed(4)} USDC at the demo rate</span>}
+            </div>
             <dl>
               <div><dt>Lifetime earnings</dt><dd>{rupees(b.lifetime)}</dd></div>
               <div><dt>Awaiting project settlement</dt><dd>{rupees(b.pending)}</dd></div>
@@ -206,16 +208,25 @@ const Box = styled.section`
   .finance-header h2, .finance-head h3, h4 { margin: 0; }
   .finance-card { display: grid; gap: 16px; }
   .finance-head p { margin: 5px 0 0; }
-  .lifetime { display: grid; gap: 4px; }
+  .lifetime { display: grid; gap: 4px; text-align: right; }
   .lifetime span, .minor { font-size: .85rem; color: var(--fl-ink-2); }
-  .lifetime strong { font: 800 1.65rem/1.2 var(--fl-display); color: var(--fl-clay-ink); }
+  .lifetime strong { font: 800 1.65rem/1.2 var(--fl-font); font-variant-numeric: tabular-nums; color: var(--fl-clay-ink); }
   .wallet-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 230px), 1fr)); gap: 12px; }
-  .wallet-balance { display: grid; align-content: start; gap: 9px; padding: 16px; border: 1px solid var(--fl-line); border-radius: var(--fl-radius); background: var(--fl-field); }
-  .balance { font: 800 1.6rem/1.2 var(--fl-display); }
+  .wallet-balance { display: grid; grid-template-rows: auto auto minmax(3.5rem, auto) 1fr auto; gap: 9px; min-width: 0; padding: 16px; border: 1px solid var(--fl-line); border-radius: var(--fl-radius); background: var(--fl-field); }
+  .balance-display { display: flex; flex-direction: column; gap: 4px; }
+  .balance { font: 800 1.6rem/1.2 var(--fl-font); font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
   .wallet-balance dl { display: grid; gap: 8px; margin: 5px 0; }
   .wallet-balance dl div { display: flex; justify-content: space-between; gap: 12px; font-size: .85rem; }
   .wallet-balance dt { color: var(--fl-ink-2); }
-  .wallet-balance dd { margin: 0; font-weight: 600; }
+  .wallet-balance dd { margin: 0; font-weight: 600; text-align: right; font-variant-numeric: tabular-nums; }
+  .wallet-balance > button { align-self: end; width: 100%; }
+  @supports (grid-template-rows: subgrid) {
+    .wallet-balance { grid-row: span 5; grid-template-rows: subgrid; }
+  }
+  @media (max-width: 540px) {
+    .lifetime { text-align: left; }
+    .wallet-balance { grid-row: auto; grid-template-rows: auto; }
+  }
   .withdraw-form { display: grid; gap: 12px; border-top: 1px solid var(--fl-line); padding-top: 16px; }
   .withdraw-row { display: flex; align-items: end; flex-wrap: wrap; gap: 10px; }
   .withdraw-row .fl-field { flex: 1 1 180px; max-width: 320px; }
