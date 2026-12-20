@@ -78,8 +78,9 @@ const TermsPage = () => {
                 <li>
                   <b>Paid up front through WorkHive:</b> the client pays the whole price before work starts, through Razorpay or in crypto (USDC) through Coinbase, and WorkHive holds it. The
                   freelancer's advance (10 to 50%, set in their proposal) is released to them as soon as the payment is confirmed. The rest is released when the
-                  client approves the work, or automatically 7 days after the work is delivered if the client hasn't approved it or asked for changes. The final
-                  files the freelancer uploads as links open for the client once the rest is released.
+                  client reviews the preview and confirms approval, or is due for automatic release 7 days after delivery if the client takes no action. A revision
+                  request uses one agreed revision round and pauses release until the next delivery. A dispute freezes the held balance. The separate final
+                  file links open for the client once the rest is released.
                 </li>
                 <li>
                   Before the work is delivered, the client can call the project off and get back everything except the advance. Until the rest is released, the

@@ -121,6 +121,8 @@ const contractView = async (c, role) => {
                     return { ...rest, finalLinks: open ? finalLinks : undefined, finalLinksLocked: !open && finalLinks ? finalLinks.length : 0 };
                 }),
                 changeRequests: m.changeRequests, approvedAt: m.approvedAt || null,
+                submissionNumber: (m.submissions || []).length,
+                revisionsRemaining: c.plan === 'upfront' ? svc.remainingRevisions(c, m) : null,
                 advanceAmount: m.advanceAmount || 0, advanceReleasedAt: m.advanceReleasedAt || null, finalReleasedAt: m.finalReleasedAt || null, releasedBy: m.releasedBy || null,
                 autoReleaseAt: svc.autoReleaseAt(m),
                 held: c.plan === 'upfront' ? svc.heldOf(m) : null,
@@ -221,11 +223,11 @@ router.post('/payments/milestones/:id/changes', authenticate, wrap(async (req, r
     const r = await loadMilestone(req, res, 'client'); if (!r) return;
     const note = String((req.body || {}).note || '').trim();
     if (!note) return fail(res, 422, 'Say what needs changing.', { field: 'note' });
-    await svc.askChanges({ m: r.m, userId: req.userId, note }); await after(res, r);
+    await svc.askChanges({ c: r.c, m: r.m, userId: req.userId, note, submissionNumber: (req.body || {}).submissionNumber }); await after(res, r);
 }));
 router.post('/payments/milestones/:id/approve', authenticate, limit, wrap(async (req, res) => {
     const r = await loadMilestone(req, res, 'client'); if (!r) return;
-    await svc.approve({ c: r.c, m: r.m, userId: req.userId }); await after(res, r);
+    await svc.approve({ c: r.c, m: r.m, userId: req.userId, reviewed: (req.body || {}).reviewed, submissionNumber: (req.body || {}).submissionNumber }); await after(res, r);
 }));
 // disputes (pay up front): open one, offer a split, answer the other side's offer
 router.post('/payments/milestones/:id/dispute', authenticate, limit, wrap(async (req, res) => {
@@ -249,13 +251,25 @@ router.post('/payments/milestones/:id/refund', authenticate, limit, wrap(async (
 }));
 
 // ------------------------------------------------------------------ the daily check
-// For a scheduler (Vercel Cron sends "Authorization: Bearer <CRON_SECRET>"). Not scheduled yet.
-router.get('/payments/reconcile', wrap(async (req, res) => {
+// Vercel sends Authorization: Bearer <CRON_SECRET> to scheduled GET routes.
+const cronAuth = (req, res, next) => {
+    res.set('Cache-Control', 'no-store');
     const want = String(process.env.CRON_SECRET || '');
-    const got = String(req.get('authorization') || '').replace(/^Bearer /, '');
+    const match = /^Bearer (.+)$/i.exec(String(req.get('authorization') || ''));
+    const got = match ? match[1] : '';
     const crypto = require('crypto');
     const same = want && got && crypto.timingSafeEqual(crypto.createHash('sha256').update(want).digest(), crypto.createHash('sha256').update(got).digest());
     if (!same) return fail(res, 401, 'Not allowed.');
+    next();
+};
+
+router.get('/payments/release-due', cronAuth, wrap(async (req, res) => {
+    const report = await require('../lib/payments/reconcile').runDueReleases();
+    if (!report.ok) console.log('scheduled review releases found problems', JSON.stringify(report.problems).slice(0, 2000));
+    res.status(report.ok ? 200 : 500).json(report);
+}));
+
+router.get('/payments/reconcile', cronAuth, wrap(async (req, res) => {
     const report = await require('../lib/payments/reconcile').run();
     if (!report.ok) console.log('payments reconcile found problems', JSON.stringify(report.problems).slice(0, 2000));
     res.json(report);

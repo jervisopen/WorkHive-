@@ -6,6 +6,7 @@ const assert = require('node:assert/strict');
 
 if (!/127\.0\.0\.1|localhost/.test(String(process.env.DATABASE || ''))) throw new Error('Set DATABASE to a local throwaway database');
 process.env.PAYMENTS_MODE = 'fake';
+process.env.PAYMENTS_MODEL = 'd_split_hold';
 process.env.SECRET_KEY = process.env.SECRET_KEY || 'local-test-only-secret';
 process.env.CRON_SECRET = 'local-cron-test';
 process.env.PAYMENTS_RATE_LIMIT = '1000';
@@ -331,4 +332,106 @@ test('the contract completes once every milestone is finished, and the books add
     assert.equal(comm[0].c - comm[0].d, 150000);
     // ledger entries can't be edited
     await assert.rejects(P.LedgerEntry.updateOne({}, { $set: { debit: 1 } }));
+});
+
+test('upfront release requires review of the latest delivery and respects agreed revisions', async () => {
+    process.env.PAYMENTS_MODEL = 'p_collect';
+    try {
+        const proposal = await makeProposal(880);
+        const offer = await call(client, 'POST', '/payments/offers', { proposal: proposal._id, terms: { scope: 'A working demo', revisionsAllowed: 1 } });
+        assert.equal(offer.status, 201);
+        const cid = offer.data._id;
+        assert.equal(offer.data.terms.revisionsAllowed, 1);
+        assert.equal((await call(freelancer, 'POST', `/payments/contracts/${cid}/accept`, { termsHash: offer.data.terms.hash })).status, 200);
+        const mid = (await ms(cid, 1))._id;
+        const action = (who, name, body) => call(who, 'POST', `/payments/milestones/${mid}/${name}`, body);
+        await pay(await ms(cid, 1));
+        const preview = [{ url: 'https://example.test/demo', label: 'Demo' }];
+        const finalLinks = [{ url: 'https://example.test/final', label: 'Final files' }];
+        const note = 'Please review the working demo and check the agreed features.';
+        assert.equal((await action(freelancer, 'submit', { note, finalLinks })).data.code, 'preview_required');
+        assert.equal((await action(freelancer, 'submit', { note, links: preview, finalLinks: [{ url: 'https://example.test/demo#same' }] })).data.code, 'same_delivery_link');
+        assert.equal((await action(freelancer, 'submit', { note: 'OK', links: preview, finalLinks })).data.code, 'review_note');
+        assert.equal((await action(freelancer, 'submit', { note, links: preview, finalLinks })).status, 200);
+        let delivery = await ms(cid, 1);
+        assert.equal(delivery.submissionNumber, 1);
+        assert.equal(delivery.revisionsRemaining, 1);
+        assert.equal(delivery.submissions[0].links[0].url, preview[0].url);
+        assert.equal(delivery.submissions[0].finalLinks, undefined);
+        assert.equal(delivery.submissions[0].finalLinksLocked, 1);
+        assert.ok(delivery.autoReleaseAt);
+        assert.equal((await action(client, 'approve', { submissionNumber: 1 })).data.code, 'review_required');
+        assert.equal((await action(client, 'changes', { submissionNumber: 1, note: 'No' })).data.code, 'review_note');
+        assert.equal((await action(client, 'changes', { submissionNumber: 1, note: 'Please fix the missing feature in the demo.' })).status, 200);
+        delivery = await ms(cid, 1);
+        assert.equal(delivery.workStatus, 'changes_requested');
+        assert.equal(delivery.autoReleaseAt, null);
+        assert.equal((await action(client, 'refund', { reason: 'Changed my mind' })).status, 409);
+        assert.equal((await action(freelancer, 'submit', { note: 'Fixed the issue. Please review version two.', links: [{ url: 'https://example.test/demo-v2' }], finalLinks })).status, 200);
+        delivery = await ms(cid, 1);
+        assert.equal(delivery.submissionNumber, 2);
+        assert.equal(delivery.revisionsRemaining, 0);
+        assert.equal((await action(client, 'approve', { reviewed: true, submissionNumber: 1 })).data.code, 'delivery_changed');
+        assert.equal((await action(client, 'changes', { submissionNumber: 2, note: 'Please make another revision.' })).data.code, 'revision_limit');
+        const approved = await action(client, 'approve', { reviewed: true, submissionNumber: 2 });
+        assert.equal(approved.status, 200, JSON.stringify(approved.data));
+        assert.equal(approved.data.status, 'completed');
+        const released = approved.data.milestones[0];
+        assert.equal(released.moneyStatus, 'released_by_workhive');
+        assert.equal(released.submissions[1].finalLinks[0].url, finalLinks[0].url);
+        assert.equal((await action(client, 'approve', { reviewed: true, submissionNumber: 2 })).status, 409);
+        assert.equal(await P.Payment.countDocuments({ milestone: mid, capturedOnce: true }), 1);
+        assert.equal(await P.LedgerEntry.countDocuments({ 'source.type': 'final_release', 'source.id': String(mid) }), 2);
+        assert.ok(await ledgerBalanced());
+    } finally { process.env.PAYMENTS_MODEL = 'd_split_hold'; }
+});
+
+test('upfront disputes freeze release; an expired untouched review releases once', async () => {
+    process.env.PAYMENTS_MODEL = 'p_collect';
+    try {
+        const funded = async (revisionsAllowed) => {
+            const proposal = await makeProposal(880);
+            const offer = await call(client, 'POST', '/payments/offers', { proposal: proposal._id, terms: { revisionsAllowed } });
+            assert.equal(offer.status, 201);
+            assert.equal(offer.data.terms.revisionsAllowed, revisionsAllowed);
+            const cid = offer.data._id;
+            assert.equal((await call(freelancer, 'POST', `/payments/contracts/${cid}/accept`, { termsHash: offer.data.terms.hash })).status, 200);
+            const m = await ms(cid, 1);
+            await pay(m);
+            const submit = await call(freelancer, 'POST', `/payments/milestones/${m._id}/submit`, { note: 'Review the delivered mockup in the preview.', links: ['https://example.test/preview'], finalLinks: ['https://example.test/download'] });
+            assert.equal(submit.status, 200);
+            return { cid, mid: m._id, path: `/payments/milestones/${m._id}` };
+        };
+        const disputed = await funded(1);
+        assert.equal((await call(client, 'POST', disputed.path + '/changes', { note: 'The preview is missing an agreed feature.', submissionNumber: 1 })).status, 200);
+        assert.equal((await call(client, 'POST', disputed.path + '/dispute', { reason: 'The freelancer has not fixed the agreed feature.' })).status, 200);
+        const frozen = await ms(disputed.cid, 1);
+        assert.equal(frozen.moneyStatus, 'disputed');
+        assert.equal(frozen.autoReleaseAt, null);
+        assert.equal(frozen.submissions[0].finalLinks, undefined);
+        assert.equal((await call(client, 'POST', disputed.path + '/approve', { reviewed: true, submissionNumber: 1 })).status, 409);
+        const overdue = await funded(0);
+        assert.equal((await call(client, 'POST', overdue.path + '/changes', { note: 'Request an unagreed revision', submissionNumber: 1 })).data.code, 'revision_limit');
+        const cron = '/payments/release-due';
+        assert.equal((await call(null, 'GET', cron)).status, 401);
+        assert.equal((await call(null, 'GET', cron, undefined, { authorization: 'Bearer wrong' })).status, 401);
+        assert.equal((await call(null, 'GET', cron, undefined, { authorization: 'local-cron-test' })).status, 401);
+        const headers = { authorization: 'Bearer local-cron-test' };
+        const early = await call(null, 'GET', cron, undefined, headers);
+        assert.equal(early.status, 200);
+        assert.equal(early.data.released, 0, 'fresh reviews and disputed reviews are skipped');
+        await P.Milestone.updateOne({ _id: overdue.mid }, { $set: { 'submissions.0.at': new Date(Date.now() - 8 * 86400000) } });
+        const report = await call(null, 'GET', cron, undefined, headers);
+        assert.equal(report.status, 200, JSON.stringify(report.data));
+        assert.equal(report.data.released, 1, 'scheduled release runs before anyone opens the project');
+        const again = await call(null, 'GET', cron, undefined, headers);
+        assert.equal(again.data.released, 0, 'a repeated scheduled invocation cannot release again');
+        const released = await ms(overdue.cid, 1);
+        assert.equal(released.moneyStatus, 'released_by_workhive');
+        assert.equal(released.releasedBy, 'auto');
+        assert.equal(released.submissions[0].finalLinks[0].url, 'https://example.test/download');
+        await ms(overdue.cid, 1);
+        assert.equal(await P.LedgerEntry.countDocuments({ 'source.type': 'final_release', 'source.id': String(overdue.mid) }), 2);
+        assert.ok(await ledgerBalanced());
+    } finally { process.env.PAYMENTS_MODEL = 'd_split_hold'; }
 });

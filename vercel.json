@@ -4,6 +4,9 @@
   "installCommand": "cd Client && npm install && cd ../Server && npm install",
   "buildCommand": "cd Client && CI=false REACT_APP_BACKEND_URL=/api npm run build",
   "outputDirectory": "Client/build",
+  "crons": [
+    { "path": "/api/payments/release-due", "schedule": "0 3 * * *" }
+  ],
   "rewrites": [
     { "source": "/api/(.*)", "destination": "/api" },
     { "source": "/(.*)", "destination": "/index.html" }

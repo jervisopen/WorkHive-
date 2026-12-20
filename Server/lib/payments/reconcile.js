@@ -1,19 +1,39 @@
 // The daily check (and the sweeper for stuck payments). It never edits an amount or a status by
 // hand: anything it fixes, it fixes by fetching from the provider and applying that (apply.js).
-// What it can't explain, it reports.
+// It also applies the agreed review deadline to upfront projects. What it can't explain, it reports.
 //
 //   1. payments still pending after 10 minutes, or past their expiry: fetch and apply
 //   2. refunds submitted but not confirmed: fetch and apply; flag any older than 7 days
 //   3. holds released but not settled after 3 days, releases requested over 24 hours ago: flag
 //   4. every ledger journal balances; each captured milestone's ledger matches its payment
 const { Payment, Refund, Milestone, LedgerEntry } = require('../../model/payments');
+const Contract = require('../../model/contractSchema');
 const svc = require('./service');
 
 const MIN = 60 * 1000, HOUR = 60 * MIN, DAY = 24 * HOUR;
 
+// The release-only sweep avoids waiting for provider calls in the scheduled job.
+const runDueReleases = async ({ now = new Date() } = {}) => {
+    const report = { at: now, released: 0, problems: [] };
+    const cutoff = new Date(now.getTime() - svc.AUTO_RELEASE_DAYS * DAY);
+    const due = await Milestone.find({
+        workStatus: 'submitted', moneyStatus: 'held_by_workhive',
+        $expr: { $lte: [{ $arrayElemAt: ['$submissions.at', -1] }, cutoff] },
+    }).select('contract').sort({ _id: 1 }).limit(200).lean();
+    for (const c of await Contract.find({ _id: { $in: due.map((m) => m.contract) }, plan: 'upfront', status: 'active' }).lean()) {
+        try { if (await svc.autoReleaseDue(c, now)) report.released++; }
+        catch (e) { report.problems.push({ type: 'review_release_failed', ref: String(c._id), detail: e.message }); }
+    }
+    report.ok = report.problems.length === 0;
+    return report;
+};
+
 const run = async ({ now = new Date() } = {}) => {
-    const report = { at: now, resynced: { payments: 0, refunds: 0 }, problems: [] };
+    const report = { at: now, resynced: { payments: 0, refunds: 0, releases: 0 }, problems: [] };
     const flag = (type, ref, detail) => report.problems.push({ type, ref: String(ref), detail });
+    const releases = await runDueReleases({ now });
+    report.resynced.releases = releases.released;
+    report.problems.push(...releases.problems);
 
     const pending = await Payment.find({ status: { $in: ['created', 'pending', 'authorized'] }, updatedAt: { $lt: new Date(now - 10 * MIN) } }).limit(200).lean();
     for (const p of pending) {
@@ -49,4 +69,4 @@ const run = async ({ now = new Date() } = {}) => {
     return report;
 };
 
-module.exports = { run };
+module.exports = { run, runDueReleases };
