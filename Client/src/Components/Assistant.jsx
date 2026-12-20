@@ -449,6 +449,26 @@ const Wrap = styled.div`
     white-space: nowrap;
   }
   /* phones: the chat is a full-height sheet, and the button drops its label */
+  /* Phones and tablets: a small round button with just Bee, so it covers less of the page under it.
+     The button keeps its spoken name (aria-label). */
+  @media (max-width: 900px) {
+    .fab {
+      right: calc(0.75rem + env(safe-area-inset-right));
+      bottom: calc(0.75rem + env(safe-area-inset-bottom));
+      width: 3rem;
+      padding: 0;
+      justify-content: center;
+      border-radius: 50%;
+    }
+    .fab .lbl {
+      position: absolute;
+      width: 1px;
+      height: 1px;
+      overflow: hidden;
+      clip: rect(0 0 0 0);
+      white-space: nowrap;
+    }
+  }
   @media (max-width: 520px) {
     .panel {
       inset: 0;

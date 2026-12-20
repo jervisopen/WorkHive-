@@ -14,13 +14,17 @@ const RefundsPage = () => {
       title="Refunds and cancellations"
       art="logout"
       updated={UPDATED}
-      lede="How a project is called off, and how payments on older projects are refunded."
+      lede="How a project is called off and refunded: first for projects started now, then for older projects from before 19 Dec 2026."
       sections={[
         {
           id: "new",
           title: "New projects",
           body: (
             <>
+              <p>
+                This section covers every project started now. Payments currently run in test mode (Razorpay's test mode and Coinbase's sandbox), so a refund
+                returns test money.
+              </p>
               <h3>Paid up front through WorkHive</h3>
               <p>
                 Before the work is delivered, the client can use <b>Call off the project</b> and gets back everything except the freelancer's advance, which
@@ -47,9 +51,9 @@ const RefundsPage = () => {
           title: "Which rules apply to your project",
           body: (
             <p>
-              Older projects (from before 19 Dec 2026) are labelled “Older project (from before 19 Dec 2026)” on your dashboard, with statuses such as
-              “Awaiting payment (older project)”, “Paid, in progress”, “Work sent”, “Completed (older project)” or “Refund requested”. The rest of this page is about them. New
-              projects show In progress, Work delivered, Completed or Called off.
+              Projects started now follow “New projects” above. Only older projects (from before 19 Dec 2026) follow the rest of this page; they're labelled
+              “Older project (from before 19 Dec 2026)” on your dashboard, with statuses such as “Awaiting payment (older project)”, “Paid, in progress”,
+              “Work sent”, “Completed (older project)” or “Refund requested”.
             </p>
           ),
         },

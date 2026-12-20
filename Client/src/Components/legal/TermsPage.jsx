@@ -77,10 +77,10 @@ const TermsPage = () => {
                 </li>
                 <li>
                   <b>Paid up front through WorkHive:</b> the client pays the whole price before work starts, through Razorpay or in crypto (USDC) through Coinbase, and WorkHive holds it. The
-                  freelancer's advance (10 to 50%, set in their proposal) is released to them as soon as the payment is confirmed. The rest is released when the
-                  client reviews the preview and confirms approval, or is due for automatic release 7 days after delivery if the client takes no action. A revision
-                  request uses one agreed revision round and pauses release until the next delivery. A dispute freezes the held balance. The separate final
-                  file links open for the client once the rest is released.
+                  freelancer's advance (10 to 50%, set in their proposal) is released to them as soon as the payment is confirmed. The freelancer delivers the work as a link
+                  the client can open straight away. The rest is released when the client approves the work, or automatically 7 days after the latest delivery
+                  if the client neither approves nor asks for changes. The client can ask for changes as many times as needed; each request pauses automatic
+                  release until the next delivery. A dispute freezes the held balance.
                 </li>
                 <li>
                   Before the work is delivered, the client can call the project off and get back everything except the advance. Until the rest is released, the
@@ -88,7 +88,8 @@ const TermsPage = () => {
                 </li>
                 <li>
                   <b>Disputes:</b> after the work is delivered and before the rest is released, either side can open a dispute and say what's wrong. The held
-                  part is then frozen: nothing is released or refunded and the final files stay locked. Either side can offer a split, and if the other accepts,
+                  part is then frozen: nothing is released or refunded until it ends (on older deliveries that came with separate final files, those stay locked
+                  too). Either side can offer a split, and if the other accepts,
                   it's carried out. If they don't agree within 7 days, WorkHive's admin decides how the held part is split, after reading the delivery, the
                   dispute and their messages about the job. The advance isn't part of a dispute. The decision and its reason are shown to both sides.
                 </li>

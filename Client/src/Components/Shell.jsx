@@ -99,6 +99,21 @@ const Band = styled.section`
     gap: 12px;
     flex-wrap: wrap;
   }
+  /* Tablets: three things side by side squeezed the title to a few letters a line. The words get
+     their own row; the buttons and the picture share the next. */
+  @media (max-width: 900px) {
+    .band-inner {
+      flex-wrap: wrap;
+      align-items: flex-end;
+    }
+    .band-copy {
+      flex: 1 1 100%;
+    }
+    .band-art {
+      width: min(40%, 280px);
+      margin-left: auto;
+    }
+  }
   @media (max-width: 640px) {
     .band-inner {
       flex-direction: column;

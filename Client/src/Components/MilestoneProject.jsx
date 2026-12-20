@@ -87,6 +87,8 @@ export default function MilestoneProject({ c: listed, side, pay, onChanged }) {
     if (!r.ok && !(r.data && r.data.field === "links")) setMsg({ tone: "bad", text: r.error });
     else if (okText) setMsg({ tone: "ok", text: cap(typeof okText === "function" ? okText(r) : okText) });
     if (r.ok && onChanged) onChanged();
+    // payments, releases and refunds change: the Payments section reloads its history
+    if (r.ok) window.dispatchEvent(new Event("workhive:payments-changed"));
     requestAnimationFrame(() => nextRef.current && nextRef.current.focus());
     return r;
   };
@@ -190,7 +192,13 @@ export default function MilestoneProject({ c: listed, side, pay, onChanged }) {
         )}
         <p className="hint">
           {upfront
-            ? `The client pays the whole price first and WorkHive holds it. The advance goes to ${side === "freelancer" ? "you" : otherName} as soon as it's paid; the rest when ${side === "client" ? "you approve" : "the client approves"} the work, or automatically ${v.autoReleaseDays} days after delivery.`
+            ? `The client pays the whole price first and WorkHive holds it. The advance goes to ${side === "freelancer" ? "you" : otherName} as soon as it's paid; the rest when ${side === "client" ? "you approve" : "the client approves"} the work, or automatically ${v.autoReleaseDays} days after delivery.${
+                ms.some((m) => m.moneyStatus === "disputed")
+                  ? " Right now there's a dispute, so nothing is released automatically until it's settled."
+                  : ms.some((m) => m.workStatus === "changes_requested")
+                    ? " Right now changes are asked for, so automatic release is paused until the work is sent again."
+                    : ""
+              }`
             : v.paymentMode === "p_collect"
             ? `Each milestone is paid through ${P}'s checkout. Payouts to freelancers aren't connected, so payments aren't passed on to ${side === "freelancer" ? "you" : otherName}.`
             : held
@@ -453,7 +461,9 @@ function PayoutSetup({ vendor, P, busy, act, post, loadVendor, testMode, provide
 }
 
 // ---------------------------------------------------------------- one milestone
-function Milestone({ m, v, side, otherName, flName, P, busy, act, post, openCheckout, checkout, fakeMode, crypto }) {
+function Milestone({ m, v, side, otherName, flName, P: projectP, busy, act, post, openCheckout, checkout, fakeMode, crypto }) {
+  // The provider that took this milestone's payment (Coinbase for crypto), not just the project's default.
+  const P = (m.via && m.viaName) || projectP;
   const id = useId();
   const k = (what) => `${m._id}:${what}`;
   const path = (what) => `/payments/milestones/${m._id}/${what}`;

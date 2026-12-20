@@ -151,11 +151,11 @@ function PaymentHistory({ items }) {
               <tbody>
                 {filtered.slice(0, limit).map((item) => (
                   <tr key={item.id}>
-                    <td><strong>{item.type}</strong><small>{item.title}</small><small>{when(item.at)}</small></td>
-                    <td>{providerName(item.provider)}<small>{item.mode === "test" ? "Test / sandbox" : item.mode}</small></td>
-                    <td className="num">{rupees(item.amount)}</td>
-                    <td>{statusName(item.status)}</td>
-                    <td><small className="reference">{item.reference || "—"}</small><button type="button" className="fl-btn fl-btn-line receipt" onClick={() => downloadReceipt(item)}><FiDownload aria-hidden /> Receipt</button></td>
+                    <td data-label="Transaction"><div><strong>{item.type}</strong><small>{item.title}</small><small>{when(item.at)}</small></div></td>
+                    <td data-label="Method"><div>{providerName(item.provider)}<small>{item.mode === "test" ? "Test / sandbox" : item.mode}</small></div></td>
+                    <td data-label="Amount" className="num"><div>{rupees(item.amount)}</div></td>
+                    <td data-label="Status"><div>{statusName(item.status)}</div></td>
+                    <td data-label="Reference"><div><small className="reference">{item.reference || "—"}</small><button type="button" className="fl-btn fl-btn-line receipt" onClick={() => downloadReceipt(item)}><FiDownload aria-hidden /> Receipt</button></div></td>
                   </tr>
                 ))}
               </tbody>
@@ -185,6 +185,19 @@ export default function PaymentCenter({ side, refreshKey, onNotice }) {
     load();
     return invalidate;
   }, [load, refreshKey, invalidate]);
+  // a project on this page paid, released or refunded something: show it without a manual Refresh
+  useEffect(() => {
+    let t;
+    const later = () => {
+      clearTimeout(t);
+      t = setTimeout(load, 400);
+    };
+    window.addEventListener("workhive:payments-changed", later);
+    return () => {
+      clearTimeout(t);
+      window.removeEventListener("workhive:payments-changed", later);
+    };
+  }, [load]);
   return (
     <Box aria-label="Payments">
       <div className="finance-header"><h2>Payments</h2><button className="fl-btn fl-btn-line" type="button" onClick={load}><FiRefreshCw aria-hidden /> Refresh</button></div>
@@ -202,6 +215,8 @@ export default function PaymentCenter({ side, refreshKey, onNotice }) {
 
 const Box = styled.section`
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  min-width: 0;
   gap: 12px;
   margin: 20px 0;
   .finance-header, .finance-head { display: flex; align-items: center; justify-content: space-between; gap: 16px; flex-wrap: wrap; }
@@ -236,6 +251,7 @@ const Box = styled.section`
   .history-card summary span:first-child { flex: 1; }
   .history-card[open] > :not(summary) { margin-top: 16px; }
   .history-filter { max-width: 260px; }
+  .history-card, .history-scroll { min-width: 0; max-width: 100%; }
   .history-scroll { overflow-x: auto; }
   table { border-collapse: collapse; width: 100%; text-align: left; font-size: .88rem; }
   th, td { padding: 12px 10px; border-bottom: 1px solid var(--fl-line); vertical-align: top; }
@@ -244,4 +260,14 @@ const Box = styled.section`
   .num { white-space: nowrap; font-variant-numeric: tabular-nums; }
   .reference { overflow-wrap: anywhere; min-width: 105px; max-width: 220px; }
   .receipt { margin-top: 7px; font-size: .82rem; }
+  /* Phones: each record is a small card instead of a five-column table wider than the screen. */
+  @media (max-width: 540px) {
+    table, tbody, tr, td { display: block; width: 100%; }
+    thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
+    tr { padding: 12px 0; border-bottom: 1px solid var(--fl-line); }
+    td { display: grid; grid-template-columns: 6.5rem 1fr; gap: 8px; padding: 4px 0; border: 0; }
+    td::before { content: attr(data-label); color: var(--fl-ink-2); font-size: .8rem; }
+    .num { white-space: normal; }
+    .reference { min-width: 0; max-width: none; }
+  }
 `;

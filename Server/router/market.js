@@ -12,6 +12,7 @@ const express = require('express');
 const jwt = require('jsonwebtoken');
 const authenticate = require('../middleware/authenticate');
 const User = require('../model/userSchema');
+const { looksAbusive } = require('../lib/moderation');
 const Job = require('../model/FJSchema');
 const Proposal = require('../model/proposalSchema');
 const Contract = require('../model/contractSchema');
@@ -214,6 +215,7 @@ const jobFromBody = (b) => {
     const workplace = pick(b.workplace, ['remote', 'hybrid', 'onsite']) || 'remote';
     const location = clean(b.location, 120);
     if (workplace !== 'remote' && location.length < 2) problems.push('say where the work happens for hybrid or on-site jobs');
+    if (looksAbusive(title, description, b.responsibilities, b.deliverables)) problems.push("remove the sexual or abusive wording: WorkHive is for professional work only");
     return {
         problems,
         job: {

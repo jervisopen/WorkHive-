@@ -292,7 +292,8 @@ const Dashboard = () => {
       hiring: [
         ["Open jobs", data.jobs.filter((j) => j.status === "open" || !j.status).length],
         ["Proposals to review", toReview],
-        ["Active projects", count(asClient, OPEN)],
+        // an offer the freelancer hasn't accepted yet isn't a project yet
+        ["Active projects", count(asClient, OPEN.filter((s) => s !== "offered"))],
         ["Completed", count(asClient, DONE)],
       ],
       working: [
@@ -460,7 +461,15 @@ const Dashboard = () => {
                                               Posted {when(j.createdAt)} · {ps.length} proposal{ps.length === 1 ? "" : "s"}
                                             </p>
                                           </div>
-                                          <span className={`status ${j.status === "open" || !j.status ? "held" : "off"}`}>{j.status === "hired" ? "Hired" : j.status === "closed" ? "Closed" : "Open"}</span>
+                                          <span className={`status ${j.status === "open" || !j.status ? "held" : "off"}`}>
+                                            {j.status === "hired"
+                                              ? data.contracts.some((c) => String(c.job && (c.job._id || c.job)) === String(j._id) && c.status === "offered")
+                                                ? "Offer sent"
+                                                : "Hired"
+                                              : j.status === "closed"
+                                                ? "Closed"
+                                                : "Open"}
+                                          </span>
                                         </div>
                                         {ps.length > 0 && (
                                           <ul className="proposals">
@@ -854,6 +863,8 @@ const Board = styled.div`
     margin: 0;
     padding: 0;
     display: grid;
+    /* cards shrink to the column instead of pushing the page wider on phones */
+    grid-template-columns: minmax(0, 1fr);
     gap: 14px;
   }
   .fl-card {

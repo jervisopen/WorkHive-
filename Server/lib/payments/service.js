@@ -142,7 +142,15 @@ const endOffer = async ({ c, role, userId }) => {
     if (!r.modifiedCount) no(409, 'This offer is no longer open.');
     await Milestone.updateMany({ contract: c._id }, { $set: { workStatus: 'cancelled' } });
     await Job.updateOne({ _id: c.job, status: 'hired' }, { $set: { status: 'open' } });
-    await Proposal.updateOne({ _id: c.proposal, status: 'accepted' }, { $set: { status: 'declined' } });
+    // The client taking an offer back puts the proposal back in their list, so they can hire or send a new
+    // offer without the freelancer applying again. The freelancer saying no declines it.
+    try {
+        await Proposal.updateOne({ _id: c.proposal, status: 'accepted' }, { $set: { status: role === 'client' ? 'pending' : 'declined' } });
+    } catch (err) {
+        // the freelancer has already sent a new proposal for this job: that one is the live one
+        if (err.code !== 11000) throw err;
+        await Proposal.updateOne({ _id: c.proposal, status: 'accepted' }, { $set: { status: 'declined' } });
+    }
     await audit({ actor: userActor(userId, role), action: 'contract.offer_ended', target: { type: 'contract', id: String(c._id) } });
 };
 

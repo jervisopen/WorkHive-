@@ -29,13 +29,16 @@ export const enablePush = async () => {
   const key = await api("GET", "/notifications/push/key");
   if (!key.ok || !key.data || !key.data.key) return { ok: false, status: "unavailable" };
   const permission = await Notification.requestPermission();
-  if (permission !== "granted") return { ok: false, status: permission === "denied" ? "denied" : "off" };
+  if (permission !== "granted")
+    return permission === "denied"
+      ? { ok: false, status: "denied" }
+      : { ok: false, status: "off", error: "Your browser closed the permission question without an answer. Turn the switch on again and choose Allow." };
   const reg = await registration();
   await navigator.serviceWorker.ready;
   let sub = await reg.pushManager.getSubscription();
   if (!sub) sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: keyBytes(key.data.key) });
   const r = await api("POST", "/notifications/push", { subscription: sub.toJSON() });
-  return r.ok ? { ok: true, status: "on" } : { ok: false, status: "off", error: r.data && r.data.error };
+  return r.ok ? { ok: true, status: "on" } : { ok: false, status: "off", error: (r.data && r.data.error) || "WorkHive couldn't save this device. Try again in a moment." };
 };
 
 export const disablePush = async () => {

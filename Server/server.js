@@ -9,6 +9,7 @@ dotenv.config({ path: './config.env' });
 const PORT = process.env.PORT || 5000;
 const { dbState, ensureDb } = require('./db/conn.js');
 
+const { jobHidden } = require('./lib/moderation');
 const FJSchema = require('./model/FJSchema');
 
 app.use(cors({
@@ -31,6 +32,7 @@ app.use(require('./router/market'));
 app.use(require('./router/people'));
 app.use(require('./router/messages'));
 app.use(require('./router/notifications')); // the bell, and browser push
+app.use(require('./router/support')); // "Write to us" on the Contact page
 app.use(require('./router/account'));
 app.use(require('./router/payments'));
 app.use(require('./router/admin'));      // disputes: only accounts in ADMIN_EMAILS   // milestone payments: off unless PAYMENTS_MODE is set
@@ -82,7 +84,7 @@ app.get('/', (req, res) => {
 // POST /Jobs lives in router/market.js: it records who posted the job.
 
 app.get('/JobsFetch', async (req, res) => {
-    const JobsFetch = await FJSchema.find({ deletedAt: null });
+    const JobsFetch = (await FJSchema.find({ deletedAt: null }).lean()).filter((j) => !jobHidden(j));
     res.json({
         data: JobsFetch
     })

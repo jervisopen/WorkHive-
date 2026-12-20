@@ -2,6 +2,7 @@ import React from "react";
 import { Link } from "react-router-dom";
 import { FiMail, FiPhone, FiMapPin } from "react-icons/fi";
 import LegalPage from "./LegalPage";
+import SupportForm from "./SupportForm";
 import { BUSINESS, operator, placeLine } from "../../Helpers/business";
 
 const ContactPage = () => {
@@ -28,15 +29,14 @@ const ContactPage = () => {
               </li>
             )}
           </ul>
-        ) : (
-          <p>Our contact details are being added.</p>
-        )}
+        ) : null}
+        <SupportForm />
         {BUSINESS.replyWithin && hasAny && <p>We answer within {BUSINESS.replyWithin}.</p>}
       </section>
       <section>
         <h2>To help us help you</h2>
         <ul>
-          <li>Write from the email address on your WorkHive account.</li>
+          <li>Write while signed in to the account it's about; we answer at that account's email address.</li>
           <li>For a project, include its title. For a payment or refund on an older project, also include the date you paid.</li>
           <li>
             To report a person or a message, you can also use <b>Report</b> in the conversation on the <Link to="/messages">Messages</Link> page.

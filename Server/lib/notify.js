@@ -93,7 +93,7 @@ const fromAudit = async (entry) => {
                 return toClient('offer_accepted', 'Offer accepted', `${F} accepted your offer for ${title}. Pay to get things started.`);
             case 'contract.offer_ended':
                 return actor.role === 'client'
-                    ? toFreelancer('offer_ended', 'Offer withdrawn', `${C} withdrew the offer for ${title}. There's more work waiting on the board.`)
+                    ? toFreelancer('offer_ended', 'Offer withdrawn', `${C} withdrew the offer for ${title}. Your proposal is back in their list, so they can still hire you.`)
                     : toClient('offer_ended', 'Offer declined', `${F} declined your offer for ${title}. Plenty of other freelancers are a search away.`);
             case 'payment.captured':
                 await toClient('paid', 'Payment received', `Your payment of ${rupees(amount)} for ${title} went through. You're all set.`);

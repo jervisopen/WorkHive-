@@ -29,13 +29,18 @@ const PricingPage = () => (
         body: (
           <>
             <p>
-              <b>WorkHive charges nothing for new projects, and doesn't take payment for them.</b> When a client accepts a proposal, the project starts
-              straight away. There is no deposit before work starts and no pay button. The project shows the agreed price for reference only.
+              <b>WorkHive charges no fee on new projects.</b> When a client accepts a proposal, they choose one of two ways to hire.
             </p>
             <p>
-              How and when the client pays the freelancer is for the two of you to agree. Agree the price, how payment will happen and who owns the finished
-              work with each other in writing, for example in <Link to="/messages">Messages</Link>, before work starts. WorkHive doesn't process, hold or
-              protect those payments.
+              <b>Pay up front through WorkHive.</b> The client sends an offer; once the freelancer accepts, the client presses <b>Pay</b> and pays the whole
+              price, with Razorpay or in crypto (USDC) through Coinbase. WorkHive holds it. The freelancer's advance (10 to 50%, set in their proposal) is
+              released straight away, and the rest when the client approves the work, or automatically 7 days after the latest delivery if the client neither
+              approves nor asks for changes. Payments currently run in test mode, so no real money moves.
+            </p>
+            <p>
+              <b>Hire without paying through WorkHive.</b> The project starts straight away, with no deposit and no pay button; the agreed price is shown for
+              reference. How and when the client pays is for the two of you to agree in writing, for example in <Link to="/messages">Messages</Link>, before
+              work starts. WorkHive doesn't process, hold or protect those payments.
             </p>
           </>
         ),

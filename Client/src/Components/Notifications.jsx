@@ -211,7 +211,9 @@ function PushSwitch() {
         <label className="switch-row">
           <span>
             <span className="t">Ping me when WorkHive is closed</span>
-            <span className="hint">Browser notifications on this device.</span>
+            <span className="hint" aria-live="polite">
+              {busy && !on ? "Waiting for your browser: choose Allow in its permission question." : busy ? "Turning them off…" : on ? "On for this browser on this device." : "Browser notifications on this device."}
+            </span>
           </span>
           <button type="button" role="switch" aria-checked={on} className={on ? "switch on" : "switch"} disabled={busy || status === "loading"} onClick={toggle}>
             <span className="knob" aria-hidden="true" />

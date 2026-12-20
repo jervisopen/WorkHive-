@@ -192,6 +192,35 @@ function Case({ c, onDone }) {
   );
 }
 
+// Messages sent with "Write to us" on the Contact page; they're also emailed to the admins.
+function SupportInbox() {
+  const [items, setItems] = useState(null);
+  useEffect(() => {
+    api("GET", "/admin/support").then((r) => setItems(r.ok ? r.data.items : []));
+  }, []);
+  if (!items) return null;
+  return (
+    <>
+      <h2>Support messages ({items.length})</h2>
+      {items.length ? (
+        <ul className="cases">
+          {items.map((r) => (
+            <li key={r._id} className="case">
+              <p>
+                <b>{r.topic}</b> · {r.name} · <a href={`mailto:${r.email}`}>{r.email}</a> · {new Date(r.at).toLocaleString("en-IN", { dateStyle: "medium", timeStyle: "short" })}
+                {!r.emailed && " · not emailed"}
+              </p>
+              <p style={{ whiteSpace: "pre-wrap" }}>{r.message}</p>
+            </li>
+          ))}
+        </ul>
+      ) : (
+        <p className="hint">No support messages yet.</p>
+      )}
+    </>
+  );
+}
+
 export default function AdminPage() {
   useHidePreloader();
   const [data, setData] = useState(null);
@@ -269,6 +298,7 @@ export default function AdminPage() {
                     </ul>
                   </>
                 )}
+                <SupportInbox />
               </>
             )}
           </Page>

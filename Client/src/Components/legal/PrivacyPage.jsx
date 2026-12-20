@@ -81,7 +81,7 @@ const PrivacyPage = () => {
               <li>To deliver messages and show who has read them.</li>
               <li>For projects paid through WorkHive: to take, hold, release and refund their payments, and to keep their records.</li>
               <li>
-                To decide a dispute on a project paid up front: WorkHive's admin reads the project's delivery (the final files included), the dispute, the offers
+                To decide a dispute on a project paid up front: WorkHive's admin reads the project's delivery (its work links), the dispute, the offers
                 and the two people's messages about that job.
               </li>
               <li>For older projects that took a payment: to finish releasing or refunding their payments, and to keep their records.</li>

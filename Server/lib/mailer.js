@@ -43,7 +43,7 @@ const status = () => {
     return { ready: false, state: 'missing', fix: 'Add SMTP_HOST, SMTP_PORT, SMTP_USER, SMTP_PASS and MAIL_FROM in Vercel, then redeploy.' };
 };
 
-const send = async ({ to, subject, text, html }) => {
+const send = async ({ to, subject, text, html, replyTo }) => {
     if (!configured()) {
         if (live()) throw new Error('email is not set up (SMTP settings missing)');
         console.log(`\n[mail, not sent: no SMTP settings]\nTo: ${to}\nSubject: ${subject}\n\n${text}\n`);
@@ -51,7 +51,7 @@ const send = async ({ to, subject, text, html }) => {
     }
     const from = fromAddress();
     if (!from) throw new Error('MAIL_FROM is not set');
-    await getTransport().sendMail({ from, to, subject, text, html });
+    await getTransport().sendMail({ from, to, subject, text, html, ...(replyTo ? { replyTo } : {}) });
 };
 
 module.exports = { send, ready, configured, status };

@@ -30,6 +30,12 @@ const moneyWordsRaw = ({ m, payment, provider, side, freelancerName = 'the freel
         case 'held_by_workhive': {
             const adv = money.rupees(m.advanceAmount || 0);
             const rest = money.rupees(m.amount - (m.advanceAmount || 0));
+            // While changes are asked for, nothing is due automatically: the 7 days start again at the next delivery.
+            if (m.workStatus === 'changes_requested') {
+                return you
+                    ? `The client paid ${amt}. Your advance of ${adv} is released to you, and WorkHive holds the other ${rest}. The client asked for changes, so automatic release is paused until you send the work again.`
+                    : `Paid ${amt}. ${freelancerName}'s advance of ${adv} is released, and WorkHive holds the other ${rest}. You asked for changes, so automatic release is paused until ${freelancerName} sends the work again.`;
+            }
             return you
                 ? `The client paid ${amt}. Your advance of ${adv} is released to you, and WorkHive holds the other ${rest} until the client approves your work, or for 7 days after you send it.`
                 : `Paid ${amt}. ${freelancerName}'s advance of ${adv} is released, and WorkHive holds the other ${rest} until you approve the work. If you don't answer within 7 days of delivery, it's released automatically.`;
@@ -37,7 +43,11 @@ const moneyWordsRaw = ({ m, payment, provider, side, freelancerName = 'the freel
         case 'disputed': {
             const d = m.dispute || {};
             const who = d.openedBy === (you ? 'freelancer' : 'client') ? 'You' : you ? 'The client' : freelancerName;
-            return `${who} opened a dispute. WorkHive is holding the ${money.rupees(m.amount - (m.advanceAmount || 0) - (m.refundedAmount || 0))} that wasn't released, and the final files stay locked, until you agree a split or WorkHive decides.`;
+            // Only older deliveries had separate final files; a single work link stays open to both sides.
+            const subs = m.submissions || [];
+            const last = subs[subs.length - 1];
+            const locked = last && last.finalLinks && last.finalLinks.length ? ', and the final files stay locked,' : '';
+            return `${who} opened a dispute. WorkHive is holding the ${money.rupees(m.amount - (m.advanceAmount || 0) - (m.refundedAmount || 0))} that wasn't released${locked} until you agree a split or WorkHive decides. Nothing is released automatically during a dispute.`;
         }
         case 'released_by_workhive': {
             if (m.releasedBy === 'dispute') return you ? `The dispute ended with the rest, ${money.rupees(m.amount - (m.advanceAmount || 0))}, released to you. Bank payouts aren't connected yet, so it stays recorded on WorkHive.` : `The dispute ended with the rest released to ${freelancerName}.`;

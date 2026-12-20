@@ -52,7 +52,7 @@ function UpfrontOffer({ proposal, freelancerName, pay, onSend, onCancel, busy })
         </div>
       </dl>
       <p className="hint">
-        After {freelancerName} accepts, you pay the whole {rupees(total)} through {pay.providerName}. WorkHive holds it: the advance goes to {freelancerName} straight away so they can start, and the rest when you approve the work. You review the delivered work first. The remaining balance is due for automatic release after seven days if you take no action. You can request revisions whenever work is submitted. A revision request pauses the deadline, and a dispute freezes the balance.
+        After {freelancerName} accepts, you pay the whole {rupees(total)} through {pay.crypto ? `${pay.providerName} or in crypto (USDC) through Coinbase` : pay.providerName}. WorkHive holds it: the advance goes to {freelancerName} straight away so they can start, and the rest when you approve the work. You review the delivered work first. The remaining balance is due for automatic release after seven days if you take no action. You can request revisions whenever work is submitted. A revision request pauses the deadline, and a dispute freezes the balance.
       </p>
       {tooBig && <p className="fl-error" role="alert">{`A project paid through WorkHive can be at most ${rupees(pay.maxMilestone)}. Hire without paying through WorkHive instead.`}</p>}
       <div className="fl-field">

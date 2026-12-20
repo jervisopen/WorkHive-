@@ -5,6 +5,7 @@
 const express = require('express');
 const authenticate = require('../middleware/authenticate');
 const User = require('../model/userSchema');
+const { jobHidden } = require('../lib/moderation');
 const Job = require('../model/FJSchema');
 const Contract = require('../model/contractSchema');
 const { helpers } = require('./market');
@@ -83,7 +84,7 @@ const statsFor = async (user) => {
     if (user.role === 'client') {
         const [jobsPosted, openJobs, hires, completed, funded] = await Promise.all([
             Job.countDocuments({ postedBy: id, deletedAt: null }),
-            Job.find({ postedBy: id, status: 'open', deletedAt: null }).sort({ createdAt: -1 }).limit(10).select('title budget price payType category createdAt deadline').lean(),
+            Job.find({ postedBy: id, status: 'open', deletedAt: null }).sort({ createdAt: -1 }).limit(10).select('title description budget price payType category createdAt deadline').lean().then((js) => js.filter((j) => !jobHidden(j)).map(({ description, ...j }) => j)),
             Contract.countDocuments({ client: id, status: { $ne: 'cancelled' } }),
             Contract.countDocuments({ client: id, status: { $in: DONE } }),
             Contract.countDocuments({ client: id, status: { $in: ['in_escrow', 'submitted', 'released'] } }),
@@ -167,7 +168,7 @@ router.get('/freelancers', wrap(async (req, res) => {
 router.get('/jobs/:id', wrap(async (req, res) => {
     if (!isId(req.params.id)) return fail(res, 404, "That job doesn't exist.");
     const job = await Job.findOne({ _id: req.params.id, deletedAt: null }).lean();
-    if (!job) return fail(res, 404, "That job doesn't exist.");
+    if (!job || jobHidden(job)) return fail(res, 404, "That job doesn't exist.");
     let client = null;
     if (job.postedBy) {
         const u = await User.findById(job.postedBy);
