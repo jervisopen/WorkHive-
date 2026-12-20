@@ -11,6 +11,7 @@ import { FiAlertTriangle, FiCheck, FiClock, FiCopy, FiHexagon, FiLock, FiPackage
 import { api, rupees } from "../Helpers/api";
 import ActionButton from "./ActionButton";
 import MessageButton from "./MessageButton";
+import PayChooser from "./PayChooser";
 import { Confirm, On, nameOf, SubmitWork, DeliveryLinks, checkLink, MAX_LINKS } from "./ProjectCard";
 
 // Razorpay's checkout script, loaded once, only when someone pays
@@ -582,14 +583,15 @@ function Milestone({ m, v, side, otherName, flName, P, busy, act, post, openChec
       {v.status === "active" && !isOpen && (
         <div className="actions">
           {side === "client" && PAYABLE.includes(m.moneyStatus) && m.workStatus !== "cancelled" && (
-            <ActionButton busy={busy === k("pay")} busyLabel="Opening the checkout" disabled={!!busy} onClick={() => startPay("card")}>
-              {m.moneyStatus === "payment_failed" ? "Try paying again" : "Pay"} {rupees(m.amount)}
-            </ActionButton>
-          )}
-          {side === "client" && PAYABLE.includes(m.moneyStatus) && m.workStatus !== "cancelled" && canCrypto && (
-            <ActionButton className="fl-btn fl-btn-line" busy={busy === k("crypto")} busyLabel="Creating the crypto invoice" disabled={!!busy} onClick={() => startPay("crypto")}>
-              <FiHexagon aria-hidden /> Pay with crypto
-            </ActionButton>
+            <PayChooser
+              id={`pay-${m._id}`}
+              amount={m.amount}
+              retry={m.moneyStatus === "payment_failed"}
+              crypto={canCrypto ? crypto : null}
+              busy={busy === k("pay") ? "card" : busy === k("crypto") ? "crypto" : busy ? "other" : null}
+              disabled={!!busy}
+              onPay={startPay}
+            />
           )}
           {side === "client" && PAYABLE.includes(m.moneyStatus) && m.workStatus !== "cancelled" && v.provider === "razorpay" && (
             <p className="pay-note">Payments are processed in Razorpay test mode{canCrypto ? "; crypto in Coinbase's sandbox" : ""}.</p>
