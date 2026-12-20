@@ -6,6 +6,7 @@
 import React, { useCallback, useEffect, useId, useRef, useState } from "react";
 import styled from "styled-components";
 import { Link } from "react-router-dom";
+import { QRCodeSVG } from "qrcode.react";
 import { FiAlertTriangle, FiCheck, FiClock, FiCopy, FiHexagon, FiLock, FiPackage, FiRefreshCw, FiRotateCcw } from "react-icons/fi";
 import { api, rupees } from "../Helpers/api";
 import ActionButton from "./ActionButton";
@@ -981,6 +982,7 @@ function NoteAction({ id, open: openLabel, icon, label, hint, send, onSend, busy
 function CryptoCheckout({ checkout, m, v, act, post, close, busy }) {
   const h = useRef(null);
   const co = checkout.checkout || {};
+  const depositAddress = typeof co.address === "string" ? co.address.trim() : "";
   const pay = v.payments.find((p) => p.providerOrderId === checkout.providerOrderId);
   const status = pay ? pay.status : "pending";
   const step = ["captured", "refunded", "partially_refunded"].includes(status) ? 3 : status === "authorized" ? 2 : 1;
@@ -1011,7 +1013,7 @@ function CryptoCheckout({ checkout, m, v, act, post, close, busy }) {
   }, [step, close]);
   const copy = async () => {
     try {
-      await navigator.clipboard.writeText(co.address);
+      await navigator.clipboard.writeText(depositAddress);
       setCopied(true);
       setTimeout(() => setCopied(false), 2000);
     } catch (e) {
@@ -1045,10 +1047,19 @@ function CryptoCheckout({ checkout, m, v, act, post, close, busy }) {
           </span>
         )}
       </div>
+      {depositAddress && (
+        <div className="deposit-qr">
+          <QRCodeSVG value={depositAddress} size={184} level="M" marginSize={4} title="Coinbase sandbox deposit address QR code" role="img" aria-label="Coinbase sandbox deposit address QR code" />
+          <div>
+            <strong>Sandbox deposit QR</strong>
+            <p className="hint">This code contains the deposit address. Use Send test USDC to simulate the payment. Do not send real cryptocurrency.</p>
+          </div>
+        </div>
+      )}
       <div className="addr">
-        <span className="lbl">Send to this deposit address</span>
-        <code>{co.address}</code>
-        <button type="button" className="fl-btn fl-btn-line sm" onClick={copy}>
+        <span className="lbl">Sandbox deposit address</span>
+        <code>{depositAddress || "Deposit address unavailable"}</code>
+        <button type="button" className="fl-btn fl-btn-line sm" onClick={copy} disabled={!depositAddress}>
           <FiCopy aria-hidden /> {copied ? "Copied" : "Copy"}
         </button>
       </div>
@@ -1160,7 +1171,7 @@ const REFUND_STATUS = { requested: "Requested", submitted: "With the provider", 
 function History({ v }) {
   const title = (id) => (v.milestones.find((m) => m._id === id) || {}).title || "Milestone";
   const rows = [
-    ...v.payments.map((p) => ({ at: p.capturedAt || p.createdAt, what: `Payment for “${title(p.milestone)}”`, amount: p.amount, status: PAY_STATUS[p.status] || p.status, ref: p.providerPaymentId || p.providerOrderId, fee: p.fee, tax: p.tax, utr: p.split && p.split.utr })),
+    ...v.payments.map((p) => ({ at: p.capturedAt || p.createdAt, what: `${p.provider === "coinbase" ? "Coinbase sandbox payment" : "Payment"} for “${title(p.milestone)}”`, amount: p.amount, status: PAY_STATUS[p.status] || p.status, ref: p.providerPaymentId || p.providerOrderId, fee: p.fee, tax: p.tax, utr: p.split && p.split.utr })),
     ...v.refunds.map((r) => ({ at: r.processedAt || r.createdAt, what: `Refund for “${title(r.milestone)}”`, amount: r.amount, status: REFUND_STATUS[r.status] || r.status, ref: r.providerRefundId, why: r.failureReason })),
   ].sort((a, b) => new Date(a.at) - new Date(b.at));
   return (
@@ -1171,7 +1182,7 @@ function History({ v }) {
           <th scope="col">What</th>
           <th scope="col">Amount</th>
           <th scope="col">Status</th>
-          <th scope="col">{cap(`${v.providerName} reference`)}</th>
+          <th scope="col">Provider reference</th>
         </tr>
       </thead>
       <tbody>
@@ -1186,7 +1197,7 @@ function History({ v }) {
               {r.utr ? <small> · bank ref {r.utr}</small> : null}
               {r.why ? <small> · {r.why}</small> : null}
               <small className="m-only">
-                <On d={r.at} /> · {cap(`${v.providerName} ref`)} <span className="ref">{r.ref || "—"}</span>
+                <On d={r.at} /> · Provider ref <span className="ref">{r.ref || "—"}</span>
               </small>
             </td>
             <td className="num">{rupees(r.amount)}</td>
@@ -1424,6 +1435,24 @@ const Card = styled.li`
   }
   .crypto .timer.low {
     color: #b42318;
+  }
+  .crypto .deposit-qr {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 12px 16px;
+  }
+  .crypto .deposit-qr svg {
+    display: block;
+    flex: none;
+    max-width: 100%;
+    height: auto;
+    border-radius: 8px;
+    background: #fff;
+  }
+  .crypto .deposit-qr > div {
+    flex: 1 1 160px;
+    min-width: 0;
   }
   .crypto .addr {
     display: grid;
