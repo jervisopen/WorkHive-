@@ -477,3 +477,93 @@ test('deleting a hired job is rejected while its project is active', async () =>
     assert.equal((await Job.findById(proposal.job).lean()).status, 'hired');
     assert.equal((await Contract.findById(hired.data._id).lean()).status, 'active');
 });
+
+test('payment history proves releases, and the wallet only withdraws finalized earnings once', async () => {
+    process.env.PAYMENTS_MODEL = 'p_collect';
+    try {
+        const worker = await makeUser('freelancer', 8);
+        const job = await Job.create({ title: 'Wallet proof project', description: 'Test project', postedBy: client._id });
+        const proposal = await Proposal.create({ job: job._id, freelancer: worker._id, client: client._id, amount: 88000, coverLetter: 'Wallet test', advancePct: 30 });
+        const offer = await call(client, 'POST', '/payments/offers', { proposal: proposal._id, terms: {} });
+        assert.equal(offer.status, 201, JSON.stringify(offer.data));
+        const cid = offer.data._id;
+        assert.equal((await call(worker, 'POST', `/payments/contracts/${cid}/accept`, { termsHash: offer.data.terms.hash })).status, 200);
+        const milestone = await ms(cid, 1);
+        await pay(milestone);
+        const getHistory = (who, side) => call(who, 'GET', `/payments/history?side=${side}`);
+        let h = await getHistory(worker, 'freelancer');
+        assert.equal(h.status, 200);
+        let fake = h.data.wallet.balances.find((b) => b.provider === 'fake');
+        assert.equal(fake.lifetime, 26400);
+        assert.equal(fake.pending, 26400);
+        assert.equal(fake.available, 0);
+        const withdraw = (who, body) => call(who, 'POST', '/payments/wallet/withdraw', body);
+        const firstId = '2c310abc-0000-4000-8000-000000000001';
+        assert.equal((await withdraw(worker, { provider: 'fake', amount: 100, requestId: firstId })).status, 409);
+        assert.equal((await withdraw(client, { provider: 'fake', amount: 100, requestId: firstId })).status, 403);
+        assert.equal((await getHistory(stranger, 'freelancer')).status, 403);
+        const jobPath = `/payments/milestones/${milestone._id}`;
+        assert.equal((await call(worker, 'POST', jobPath + '/submit', { links: ['https://example.test/work'] })).status, 200);
+        assert.equal((await call(client, 'POST', jobPath + '/approve', { reviewed: true, submissionNumber: 1 })).status, 200);
+        h = await getHistory(worker, 'freelancer');
+        fake = h.data.wallet.balances.find((b) => b.provider === 'fake');
+        assert.equal(fake.lifetime, 88000);
+        assert.equal(fake.available, 88000);
+        assert.ok(h.data.items.some((r) => r.type === 'Balance released' && r.amount === 61600 && r.receipt && r.reference));
+        const clientHistory = await getHistory(client, 'client');
+        assert.ok(clientHistory.data.items.some((r) => r.contract === cid && r.type === 'Project payment' && r.status === 'captured' && r.reference));
+        assert.ok(clientHistory.data.items.some((r) => r.contract === cid && r.type === 'Balance released'));
+        assert.equal((await getHistory(stranger, 'client')).data.items.some((r) => r.contract === cid), false);
+        // Two competing withdrawals cannot spend the same released amount.
+        const first = { provider: 'fake', amount: 60000, requestId: firstId };
+        const second = { provider: 'fake', amount: 60000, requestId: '2c310abc-0000-4000-8000-000000000002' };
+        const results = await Promise.all([withdraw(worker, first), withdraw(worker, second)]);
+        assert.deepEqual(results.map((r) => r.status).sort(), [200, 409]);
+        const winner = results[0].status === 200 ? first : second;
+        const repeated = await withdraw(worker, winner);
+        assert.equal(repeated.status, 200);
+        assert.equal(repeated.data.requestId, winner.requestId);
+        assert.equal((await withdraw(worker, { ...winner, amount: 100 })).status, 409);
+        h = await getHistory(worker, 'freelancer');
+        fake = h.data.wallet.balances.find((b) => b.provider === 'fake');
+        assert.equal(fake.lifetime, 88000);
+        assert.equal(fake.withdrawn, 60000);
+        assert.equal(fake.available, 28000);
+        assert.equal(h.data.items.filter((r) => r.type === 'Test withdrawal').length, 1);
+        assert.equal((await withdraw(worker, { provider: 'coinbase', amount: 1, requestId: '2c310abc-0000-4000-8000-000000000003' })).status, 409);
+        assert.equal((await P.ManagedWallet.findById(worker._id).lean()).withdrawals.length, 1);
+        assert.ok(await ledgerBalanced());
+    } finally { process.env.PAYMENTS_MODEL = 'd_split_hold'; }
+});
+
+test('Razorpay and Coinbase earnings and withdrawals stay separate; refunded advances are deducted', async () => {
+    process.env.PAYMENTS_MODEL = 'p_collect';
+    try {
+        const worker = await makeUser('freelancer', 9);
+        const { postJournal } = require('../lib/payments/records');
+        const fixture = async (provider, credits, refunded = 0) => {
+            const job = await Job.create({ title: provider + ' history fixture', description: 'Test project', postedBy: client._id });
+            const proposal = await Proposal.create({ job: job._id, freelancer: worker._id, client: client._id, amount: credits, coverLetter: 'Test ledger fixture' });
+            const contract = await Contract.create({ job: job._id, proposal: proposal._id, client: client._id, freelancer: worker._id, title: job.title, flow: 'managed', plan: 'upfront', paymentMode: 'p_collect', status: 'completed', amount: credits });
+            const legs = [{ account: 'workhive_test_collections:' + provider, debit: credits }, { account: 'released_to_freelancer:' + worker._id, credit: credits }];
+            await postJournal({ journalId: 'test-release:' + contract._id, source: { type: 'advance_release', id: String(contract._id) }, mode: 'test', provider, contract: contract._id, providerRef: 'test-' + provider, legs });
+            if (refunded) await postJournal({ journalId: 'test-refund:' + contract._id, source: { type: 'advance_back', id: String(contract._id) }, mode: 'test', provider, contract: contract._id, legs: [{ account: 'released_to_freelancer:' + worker._id, debit: refunded }, { account: 'workhive_test_collections:' + provider, credit: refunded }] });
+        };
+        await fixture('razorpay', 70000, 20000);
+        await fixture('coinbase', 88000);
+        let h = await call(worker, 'GET', '/payments/history?side=freelancer');
+        assert.equal(h.status, 200);
+        const get = (provider) => h.data.wallet.balances.find((b) => b.provider === provider);
+        assert.equal(get('razorpay').available, 50000);
+        assert.equal(get('coinbase').available, 88000);
+        assert.equal(get('razorpay').lifetime, 50000);
+        const r = await call(worker, 'POST', '/payments/wallet/withdraw', { provider: 'coinbase', amount: 44000, requestId: '2c310abc-0000-4000-8000-000000000004' });
+        assert.equal(r.status, 200, JSON.stringify(r.data));
+        h = await call(worker, 'GET', '/payments/history?side=freelancer');
+        assert.equal(get('razorpay').available, 50000);
+        assert.equal(get('coinbase').available, 44000);
+        assert.equal(get('coinbase').lifetime, 88000);
+        assert.ok(h.data.items.some((x) => x.type === 'Advance refunded' && x.amount === 20000));
+        assert.ok(await ledgerBalanced());
+    } finally { process.env.PAYMENTS_MODEL = 'd_split_hold'; }
+});

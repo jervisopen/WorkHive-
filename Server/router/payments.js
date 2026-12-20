@@ -14,6 +14,7 @@ const money = require('../lib/money');
 const { deliveryLinks } = require('../lib/links');
 const registry = require('../lib/payments/registry');
 const svc = require('../lib/payments/service');
+const history = require('../lib/payments/history');
 const { moneyWords, providerName, WORK_WORDS } = require('../lib/payments/words');
 
 const router = express.Router();
@@ -52,6 +53,20 @@ router.get('/payments/status', (req, res) => {
     if (!config.on()) return res.json({ on: false });
     res.json({ on: true, mode: config.mode(), provider: config.provider(), providerName: providerName(config.provider()), model: config.model(), crypto: config.cryptoOn() ? Object.entries(require('../lib/payments/coinbase').COINS).map(([id, x]) => ({ id, name: x.name, network: x.network, rate: x.rate })) : null, commissionBps: config.commissionBps(), maxMilestone: config.maxMilestonePaise(), testMoney: config.mode() === 'fake' });
 });
+
+// Payment history remains readable even if new payments are switched off.
+router.get('/payments/history', authenticate, wrap(async (req, res) => {
+    const side = req.query.side || req.rootUser.role;
+    if (!['client', 'freelancer'].includes(side)) return fail(res, 422, 'Choose which account history to view.');
+    if (req.rootUser.role && req.rootUser.role !== side) return fail(res, 403, 'This payment history is not available to your account.');
+    res.set('Cache-Control', 'no-store').json(await history.historyFor(req.userId, side));
+}));
+
+router.post('/payments/wallet/withdraw', authenticate, limit, wrap(async (req, res) => {
+    if (req.rootUser.role && req.rootUser.role !== 'freelancer') return fail(res, 403, 'Only freelancers can withdraw wallet earnings.');
+    const entry = await history.withdraw(req.userId, req.body || {});
+    res.set('Cache-Control', 'no-store').json(entry);
+}));
 
 router.use('/payments', (req, res, next) => (config.on() ? next() : fail(res, 404, 'Payments are switched off.', { code: 'payments_off' })));
 

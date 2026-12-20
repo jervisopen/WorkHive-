@@ -2,10 +2,9 @@
 // E-architecture.md §4.2. Every amount is integer paise in INR. Every money record carries `mode`
 // ('test' or 'live') so test and real money can never mix.
 //
-// What these records are NOT: a wallet or a balance. WorkHive never holds client money. A money
-// status here only ever changes because a provider confirmed something (lib/payments/apply.js), and
-// the ledger only mirrors what a provider confirmed. Never stored: card data, full bank account
-// numbers, PAN images, secrets.
+// Provider payment records and the ledger record confirmed payments, releases and refunds.
+// The simulated freelancer wallet reads test-mode release entries and records withdrawals
+// separately. Never stored: card data, full bank account numbers, PAN images, secrets.
 const mongoose = require('mongoose');
 const payments = require('../lib/payments/config');
 // While payments are off (the default) these collections and their indexes are never created, so
@@ -172,8 +171,9 @@ webhookRejectSchema.index({ at: 1 }, { expireAfterSeconds: 30 * 24 * 3600 });
 
 // ---------------------------------------------------------------- the ledger
 // Append-only and double entry: every journal's debits equal its credits. It records what a
-// provider confirmed happened to money AT THE PROVIDER. It is not anyone's balance, and nothing
-// user-facing is ever worked out from it. Corrections are new reversing journals, never edits.
+// provider confirmed happened to money and how WorkHive allocated it in test mode.
+// Payment history and the test wallet read these immutable entries. Corrections are new
+// reversing journals, never edits.
 const ledgerEntrySchema = Schema({
     journalId: { type: String, required: true, index: true },
     at: { type: Date, default: Date.now },
@@ -193,6 +193,7 @@ const ledgerEntrySchema = Schema({
 // a fact applied twice can't post twice
 ledgerEntrySchema.index({ 'source.type': 1, 'source.id': 1, leg: 1 }, { unique: true });
 ledgerEntrySchema.index({ milestone: 1 });
+ledgerEntrySchema.index({ contract: 1, account: 1 });
 const noChange = function () { throw new Error('Ledger entries are append-only'); };
 ['updateOne', 'updateMany', 'findOneAndUpdate', 'deleteOne', 'deleteMany', 'findOneAndDelete', 'replaceOne'].forEach((op) => ledgerEntrySchema.pre(op, noChange));
 
@@ -220,6 +221,24 @@ const idempotencyRecordSchema = Schema({
     error: String,
 }, { timestamps: true });
 
+// Simulated withdrawals of pay-in-only test earnings. The counter and receipt are
+// changed together in a single document, including on standalone MongoDB.
+const managedWalletSchema = Schema({
+    _id: { type: Id, ref: 'Users' },
+    withdrawn: {
+        razorpay: { type: Number, default: 0 },
+        coinbase: { type: Number, default: 0 },
+        fake: { type: Number, default: 0 },
+    },
+    withdrawals: [{
+        _id: false,
+        requestId: { type: String, required: true },
+        provider: { type: String, enum: ['razorpay', 'coinbase', 'fake'], required: true },
+        amount: paise,
+        at: { type: Date, required: true },
+    }],
+}, { timestamps: true });
+
 const model = (name, schema) => mongoose.models[name] || mongoose.model(name, schema);
 module.exports = {
     VENDOR_STATUSES, WORK, MONEY, PAYMENT_STATUSES, SPLIT_STATES,
@@ -232,4 +251,5 @@ module.exports = {
     LedgerEntry: model('LedgerEntry', ledgerEntrySchema),
     AuditLog: model('AuditLog', auditLogSchema),
     IdempotencyRecord: model('IdempotencyRecord', idempotencyRecordSchema),
+    ManagedWallet: model('ManagedWallet', managedWalletSchema),
 };

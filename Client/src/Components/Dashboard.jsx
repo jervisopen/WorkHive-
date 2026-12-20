@@ -11,6 +11,7 @@ import { api, rupees } from "../Helpers/api";
 import ActionButton from "./ActionButton";
 import MessageButton from "./MessageButton";
 import Wallet from "./Wallet";
+import PaymentCenter from "./PaymentCenter";
 import ViewSwitch from "./ViewSwitch";
 import ProjectCard, { Confirm, Pending, nameOf, needsYou } from "./ProjectCard";
 import MilestoneProject from "./MilestoneProject";
@@ -388,6 +389,8 @@ const Dashboard = () => {
                         </div>
                       ))}
                     </dl>
+
+                    <PaymentCenter key={tab} side={tab === "hiring" ? "client" : "freelancer"} refreshKey={data} onNotice={setFlash} />
 
                     {tab === "hiring" ? (
                       <m.section id="panel-hiring" role={role ? undefined : "tabpanel"} aria-labelledby={role ? undefined : "tab-hiring"}>
