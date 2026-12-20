@@ -2,6 +2,7 @@
 // The server only answers accounts listed in ADMIN_EMAILS; anyone else sees "not found" here.
 import React, { useCallback, useEffect, useId, useRef, useState } from "react";
 import { Helmet } from "react-helmet";
+import { Link } from "react-router-dom";
 import styled from "styled-components";
 import { FiAlertTriangle, FiExternalLink, FiLock } from "react-icons/fi";
 import Navbar from "./Navbar";
@@ -200,7 +201,7 @@ export default function AdminPage() {
     if (r.ok) {
       setData(r.data);
       setState("ready");
-    } else setState(r.status === 401 ? "signin" : "none");
+    } else setState(r.status === 401 ? "signin" : r.status === 404 || r.status === 403 ? "notadmin" : "error");
   }, []);
   useEffect(() => {
     load();
@@ -213,12 +214,39 @@ export default function AdminPage() {
       </Helmet>
       <Navbar />
       <Surface>
-        <ClayBand art="job" title="Disputes" lede="Projects paid up front where the client and freelancer couldn't agree. You decide how the held part is split." />
+        <ClayBand
+          art="job"
+          title="Disputes"
+          lede={state === "ready" || state === "loading" ? "Projects paid up front where the client and freelancer couldn't agree. You decide how the held part is split." : "Where WorkHive's admin settles disputes."}
+        />
         <Pending.Provider value={null}>
           <Page className="fl-wrap">
             {state === "loading" && <p className="hint">Loading…</p>}
-            {state === "signin" && <p>Sign in first.</p>}
-            {state === "none" && <p>This page doesn't exist.</p>}
+            {state === "signin" && (
+              <div className="gate">
+                <FiLock aria-hidden />
+                <div>
+                  <h2>Log in first</h2>
+                  <p>This page is for WorkHive's admin. Log in with the admin account to see it.</p>
+                  <Link className="fl-btn fl-btn-ink" to="/Login">Log in</Link>
+                </div>
+              </div>
+            )}
+            {state === "notadmin" && (
+              <div className="gate">
+                <FiLock aria-hidden />
+                <div>
+                  <h2>You're not an admin</h2>
+                  <p>Only WorkHive's admin can see and decide disputes. If you're in a dispute, you'll find it on your project in the dashboard.</p>
+                  <Link className="fl-btn fl-btn-ink" to="/Dashboard">Go to your dashboard</Link>
+                </div>
+              </div>
+            )}
+            {state === "error" && (
+              <p role="alert">
+                Disputes couldn't be loaded. <button type="button" className="fl-btn fl-btn-line" onClick={load}>Try again</button>
+              </p>
+            )}
             {state === "ready" && (
               <>
                 <h2>Open ({data.open.length})</h2>
@@ -255,6 +283,30 @@ const Page = styled.div`
   display: grid;
   gap: 16px;
   padding-block: 24px 48px;
+  .gate {
+    display: flex;
+    gap: 16px;
+    align-items: flex-start;
+    max-width: 560px;
+    padding: 20px;
+    border: 1px solid var(--fl-line);
+    border-radius: var(--fl-radius);
+    background: var(--fl-surface);
+  }
+  .gate > svg {
+    flex: none;
+    width: 28px;
+    height: 28px;
+    margin-top: 2px;
+    color: var(--fl-clay);
+  }
+  .gate h2 {
+    margin: 0 0 6px;
+  }
+  .gate p {
+    margin: 0 0 14px;
+    color: var(--fl-ink-2);
+  }
   h2 {
     margin: 8px 0 0;
   }

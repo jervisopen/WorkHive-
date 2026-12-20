@@ -233,6 +233,10 @@ export default function MilestoneProject({ c: listed, side, pay, onChanged }) {
   );
 }
 
+// On a pay-up-front project the work can only move while WorkHive holds the money: not during a
+// dispute, and not after one has ended while its refund is still going through.
+const workCanMove = (v, m) => (v.plan === "upfront" ? m.moneyStatus === "held_by_workhive" : m.moneyStatus !== "disputed");
+
 const isYourTurn = (v, side, vendor) => {
   if (v.status === "offered") return side === "freelancer";
   if (v.status !== "active") return false;
@@ -240,8 +244,8 @@ const isYourTurn = (v, side, vendor) => {
     m.moneyStatus === "disputed"
       ? Boolean(m.dispute && (m.dispute.offers || []).some((o) => o.status === "pending" && o.by !== side))
       : side === "client"
-      ? (PAYABLE.includes(m.moneyStatus) && m.workStatus !== "cancelled" && v.milestones.filter((x) => x.seq < m.seq).every((x) => x.moneyStatus !== "unpaid")) || m.workStatus === "submitted"
-      : ["in_progress", "changes_requested"].includes(m.workStatus) || (m.workStatus === "not_started" && ["held_by_provider", "paid_to_freelancer", "collected"].includes(m.moneyStatus))
+      ? (PAYABLE.includes(m.moneyStatus) && m.workStatus !== "cancelled" && v.milestones.filter((x) => x.seq < m.seq).every((x) => x.moneyStatus !== "unpaid")) || (m.workStatus === "submitted" && workCanMove(v, m))
+      : (["in_progress", "changes_requested"].includes(m.workStatus) && workCanMove(v, m)) || (m.workStatus === "not_started" && ["held_by_provider", "paid_to_freelancer", "collected"].includes(m.moneyStatus))
   );
 };
 
@@ -615,7 +619,7 @@ function Milestone({ m, v, side, otherName, flName, P, busy, act, post, openChec
               Start this milestone
             </ActionButton>
           )}
-          {side === "freelancer" && ["in_progress", "changes_requested"].includes(m.workStatus) && m.moneyStatus !== "disputed" && (
+          {side === "freelancer" && ["in_progress", "changes_requested"].includes(m.workStatus) && workCanMove(v, m) && (
             <SubmitMilestone
               upfront={v.plan === "upfront"}
               m={m}
