@@ -1,17 +1,12 @@
-import React, { useContext, useEffect, useState } from "react";
-import { useNavigate } from "react-router-dom";
+import React, { useEffect, useState } from "react";
 import { Helmet } from "react-helmet";
 import Navbar from "./Components/Navbar";
 import JobBoard from "./Components/JobBoard";
 import GoToTop from "./Components/GoToTop";
 import Footer from "./Components/Footer";
 import { FilterJobs } from "./context/jobcontext";
-import { UserContext } from "./Routing";
 
 const FindJobs = () => {
-  const navigate = useNavigate();
-  const { dispatch } = useContext(UserContext);
-
   // index.html shows a spinner until the first page mounts.
   const [loading, setLoading] = useState(true);
   useEffect(() => {
@@ -20,22 +15,8 @@ const FindJobs = () => {
     setLoading(false);
   }, []);
 
-  // Find Jobs is for signed-in users: the API answers 401 without a session cookie.
-  useEffect(() => {
-    (async () => {
-      try {
-        const res = await fetch((process.env.REACT_APP_BACKEND_URL || "") + "/Findjobs", {
-          method: "GET",
-          headers: { Accept: "application/json", "Content-Type": "application/json" },
-          credentials: "include",
-        });
-        if (!res.ok) throw new Error(`Not signed in (${res.status})`);
-        dispatch({ type: "USER", payload: true });
-      } catch (err) {
-        navigate("/Login");
-      }
-    })();
-  }, [dispatch, navigate]);
+  // The board is open to everyone, as on the home page; sending a proposal asks guests to log in.
+  // Who is signed in (and on which side) is worked out once, in Routing.
 
   if (loading) return null;
 

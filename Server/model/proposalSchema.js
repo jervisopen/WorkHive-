@@ -13,4 +13,8 @@ const proposalSchema = new mongoose.Schema({
     status: { type: String, enum: ['pending', 'accepted', 'declined', 'withdrawn'], default: 'pending', index: true },
 }, { timestamps: true });
 
+// One waiting proposal per freelancer per job, kept by the database: two sends at the same moment
+// (say, from two tabs) can't both get in. The route answers the loser with "already sent".
+proposalSchema.index({ job: 1, freelancer: 1 }, { unique: true, partialFilterExpression: { status: 'pending' }, name: 'one_pending_per_job' });
+
 module.exports = mongoose.model('Proposals', proposalSchema);

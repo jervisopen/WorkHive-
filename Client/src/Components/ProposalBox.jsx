@@ -2,7 +2,7 @@ import React, { useEffect, useState } from "react";
 import { AnimatePresence, m } from "framer-motion";
 import { Link } from "react-router-dom";
 import styled from "styled-components";
-import { FiMail, FiSend } from "react-icons/fi";
+import { FiMail, FiRefreshCw, FiSend } from "react-icons/fi";
 import { api, rupees } from "../Helpers/api";
 import OptionGroup from "./OptionGroup";
 import ActionButton from "./ActionButton";
@@ -19,9 +19,11 @@ export default function ProposalBox({ job, legacyEmail }) {
   const [open, setOpen] = useState(false);
   const [form, setForm] = useState({ amount: job.price ? String(Number(job.price) || "") : "", duration: job.duration || "", coverLetter: "", advancePct: "30" });
   const [send, setSend] = useState({ state: "idle", error: "" });
+  const [attempt, setAttempt] = useState(0);
 
   useEffect(() => {
     let live = true;
+    setMe({ state: "loading" });
     api("GET", `/jobs/${job._id}/me`).then((r) => {
       if (!live) return;
       if (r.status === 401) setMe({ state: "guest" });
@@ -31,7 +33,7 @@ export default function ProposalBox({ job, legacyEmail }) {
     return () => {
       live = false;
     };
-  }, [job._id]);
+  }, [job._id, attempt]);
 
   const submit = async (e) => {
     e.preventDefault();
@@ -72,8 +74,10 @@ export default function ProposalBox({ job, legacyEmail }) {
   if (me.state === "error")
     return frame(
       <Box>
-        <p className="note">{me.error}</p>
-        {mail}
+        <p className="note" role="alert">{me.error}</p>
+        <button type="button" className="fl-btn fl-btn-ink full" onClick={() => setAttempt((n) => n + 1)}>
+          <FiRefreshCw aria-hidden /> Try again
+        </button>
       </Box>
     );
   if (me.owner)

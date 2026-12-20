@@ -100,7 +100,7 @@ function WalletPanel({ wallet, refresh, onNotice }) {
               <div><dt>Test withdrawals</dt><dd>{rupees(b.withdrawn)}</dd></div>
             </dl>
             <button type="button" className="fl-btn fl-btn-ink" disabled={busy || !wallet.withdrawalsEnabled || b.available < 1} onClick={() => open(b.provider)}>
-              <FiArrowUpRight aria-hidden /> Withdraw
+              <FiArrowUpRight aria-hidden /> {b.available < 1 ? "Nothing to withdraw yet" : "Withdraw"}
             </button>
           </div>
         ))}

@@ -91,7 +91,7 @@ const toForm = (me) => {
   };
 };
 
-function EntryList({ kind, items, onChange }) {
+function EntryList({ kind, items, onChange, errorFor }) {
   const spec = ENTRY_KINDS[kind];
   const set = (i, k, v) => onChange(items.map((e, j) => (j === i ? { ...e, [k]: v } : e)));
   return (
@@ -101,16 +101,26 @@ function EntryList({ kind, items, onChange }) {
       {items.map((e, i) => (
         <div key={i} className="entry">
           <div className="entry-grid">
-            {spec.fields.map(([k, label, ph, size]) => (
-              <div key={k} className={`fl-field ${size || ""}`}>
-                <label htmlFor={`${kind}-${i}-${k}`}>{label}</label>
-                {size === "long" ? (
-                  <textarea id={`${kind}-${i}-${k}`} value={e[k] || ""} placeholder={ph} onChange={(ev) => set(i, k, ev.target.value)} />
-                ) : (
-                  <input id={`${kind}-${i}-${k}`} value={e[k] || ""} placeholder={ph} onChange={(ev) => set(i, k, ev.target.value)} />
-                )}
-              </div>
-            ))}
+            {spec.fields.map(([k, label, ph, size]) => {
+              const id = `${kind}-${i}-${k}`;
+              const error = errorFor && errorFor(id);
+              const a11y = { "aria-invalid": Boolean(error), "aria-describedby": error ? `${id}-err` : undefined };
+              return (
+                <div key={k} className={`fl-field ${size || ""}`}>
+                  <label htmlFor={id}>{label}</label>
+                  {size === "long" ? (
+                    <textarea id={id} value={e[k] || ""} placeholder={ph} onChange={(ev) => set(i, k, ev.target.value)} {...a11y} />
+                  ) : (
+                    <input id={id} value={e[k] || ""} placeholder={ph} onChange={(ev) => set(i, k, ev.target.value)} {...a11y} />
+                  )}
+                  {error && (
+                    <span className="fl-error" id={`${id}-err`} role="alert">
+                      {error}
+                    </span>
+                  )}
+                </div>
+              );
+            })}
           </div>
           <button type="button" className="fl-btn fl-btn-line remove" onClick={() => onChange(items.filter((_, j) => j !== i))}>
             <FiTrash2 aria-hidden /> Remove
@@ -126,13 +136,48 @@ function EntryList({ kind, items, onChange }) {
   );
 }
 
-const Field = ({ id, label, hint, children }) => (
+const Field = ({ id, label, hint, error, children }) => (
   <div className="fl-field">
     <label htmlFor={id}>{label}</label>
     {children}
-    {hint && <span className="hint">{hint}</span>}
+    {error ? (
+      <span className="fl-error" id={`${id}-err`} role="alert">
+        {error}
+      </span>
+    ) : (
+      hint && <span className="hint" id={`${id}-hint`}>{hint}</span>
+    )}
   </div>
 );
+
+// Matches the server: empty, or a full web address.
+const LINK_ERROR = "This isn't a web address. Paste the full link, starting with https://";
+const linkOk = (v) => !String(v || "").trim() || /^https?:\/\/[^\s]+\.[^\s]+$/i.test(String(v).trim());
+
+// The first field that would be refused on save, as the id of its input.
+const firstProblem = (form, isFreelancer, isClient) => {
+  if (isFreelancer) {
+    const rate = rateProblem(form.rate);
+    if (rate) return { field: "pf-rate", error: rate };
+    for (const [kind, key] of [["portfolio", "link"], ["certifications", "url"]]) {
+      const i = (form[kind] || []).findIndex((e) => !linkOk(e[key]));
+      if (i >= 0) return { field: `${kind}-${i}-${key}`, error: LINK_ERROR };
+    }
+  }
+  if (isClient && !linkOk(form.company && form.company.website)) return { field: "pf-web", error: LINK_ERROR };
+  return null;
+};
+// The server names fields with dots ("portfolio.0.link"); the page's inputs use dashes.
+const fieldId = (f) => (f === "rate" ? "pf-rate" : f === "company.website" ? "pf-web" : String(f || "").replace(/\./g, "-"));
+
+// Matches the server: empty, or a whole rupee amount (paise allowed) from ₹100 to ₹10,00,000.
+const RATE_ERROR = "Enter a rate between ₹100 and ₹10,00,000, or leave it empty.";
+const rateProblem = (v) => {
+  const s = String(v || "").replace(/[,₹\s]/g, "");
+  if (!s) return null;
+  const n = Number(s);
+  return /^\d+(\.\d{1,2})?$/.test(s) && n >= 100 && n <= 1000000 ? null : RATE_ERROR;
+};
 
 const Profile = () => {
   useHidePreloader();
@@ -154,6 +199,8 @@ const Profile = () => {
   }, [dispatch]);
 
   const isClient = me && me.role === "client";
+  const errorFor = (id) => (save.state === "failed" && save.field === id ? save.error : null);
+  const rateError = errorFor("pf-rate");
   const isFreelancer = me && me.role !== "client";
   const set = (k) => (e) => {
     const v = e && e.target ? e.target.value : e;
@@ -167,9 +214,20 @@ const Profile = () => {
 
   const onSave = async (e) => {
     e.preventDefault();
+    const problem = firstProblem(form, isFreelancer, isClient);
+    if (problem) {
+      setSave({ state: "failed", ...problem });
+      document.getElementById(problem.field)?.focus();
+      return;
+    }
     setSave({ state: "saving" });
     const r = await api("PUT", "/me/profile", form);
-    if (!r.ok) return setSave({ state: "failed", error: r.error });
+    if (!r.ok) {
+      const field = r.data && r.data.field ? fieldId(r.data.field) : undefined;
+      setSave({ state: "failed", error: r.error, field });
+      if (field) document.getElementById(field)?.focus();
+      return;
+    }
     setMe(r.data);
     setForm(toForm(r.data));
     setSave({ state: "saved" });
@@ -263,8 +321,16 @@ const Profile = () => {
                         ))}
                       </select>
                     </Field>
-                    <Field id="pf-web" label="Website" hint="Must start with https://">
-                      <input id="pf-web" type="url" value={form.company.website} onChange={setCompany("website")} placeholder="https://" />
+                    <Field id="pf-web" label="Website" hint="Must start with https://" error={errorFor("pf-web")}>
+                      <input
+                        id="pf-web"
+                        type="url"
+                        value={form.company.website}
+                        onChange={setCompany("website")}
+                        placeholder="https://"
+                        aria-invalid={Boolean(errorFor("pf-web"))}
+                        aria-describedby={errorFor("pf-web") ? "pf-web-err" : "pf-web-hint"}
+                      />
                     </Field>
                   </div>
                 )}
@@ -280,8 +346,20 @@ const Profile = () => {
                       <input id="pf-skills" value={form.skills} onChange={set("skills")} placeholder="React, Node.js, Figma" />
                     </Field>
                     <div className="pair">
-                      <Field id="pf-rate" label="Your rate (₹)">
-                        <input id="pf-rate" type="number" inputMode="numeric" min="100" value={form.rate} onChange={set("rate")} placeholder="e.g. 1200" />
+                      <Field id="pf-rate" label="Your rate (₹)" hint="₹100 to ₹10,00,000. Leave empty to hide it." error={rateError}>
+                        <input
+                          id="pf-rate"
+                          type="number"
+                          inputMode="decimal"
+                          min="100"
+                          max="1000000"
+                          step="any"
+                          value={form.rate}
+                          onChange={set("rate")}
+                          placeholder="e.g. 1200"
+                          aria-invalid={Boolean(rateError)}
+                          aria-describedby={rateError ? "pf-rate-err" : "pf-rate-hint"}
+                        />
                       </Field>
                       <OptionGroup
                         legend="Charged"
@@ -333,7 +411,7 @@ const Profile = () => {
               {isFreelancer &&
                 ["portfolio", "experience", "education", "certifications"].map((k) => (
                   <section key={k} className="fl-card">
-                    <EntryList kind={k} items={form[k]} onChange={(v) => set(k)(v)} />
+                    <EntryList kind={k} items={form[k]} onChange={(v) => set(k)(v)} errorFor={errorFor} />
                   </section>
                 ))}
 
@@ -368,7 +446,12 @@ const Profile = () => {
                     </Link>
                   </span>
                 )}
-                {save.state === "failed" && (
+                {save.state === "failed" && save.field && (
+                  <span className="fl-error">
+                    Not saved. Fix the highlighted field above.
+                  </span>
+                )}
+                {save.state === "failed" && !save.field && (
                   <span className="fl-error" role="alert">
                     {save.error}
                   </span>

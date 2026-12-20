@@ -22,7 +22,9 @@ const AboutPage = () => (
             <p>
               WorkHive is run by {operator()}
               {placeLine() !== "India" ? `, ${placeLine()}` : ""}. We provide the website, the job board, messaging and a simple way to track each project.
-              We don't take payment for new projects. We are not an employer or agency: each project is an agreement between the client and the freelancer.
+              A client can hire without paying through WorkHive, or pay up front: then WorkHive holds the payment and releases it to the freelancer as the work is
+              approved. Payments currently run in test mode, so no real money moves. We are not an employer or agency: each project is an agreement between the
+              client and the freelancer.
             </p>
           </>
         ),
@@ -83,14 +85,17 @@ const AboutPage = () => (
             </p>
             <h3>Do I have to deposit money before work starts?</h3>
             <p>
-              No. WorkHive doesn't take payment for new projects, so there's no deposit and no pay button. The agreed price is shown for reference. See{" "}
-              <Link to="/pricing">Pricing</Link>.
+              Only if you choose to pay up front. With “Hire without paying through WorkHive” there's no deposit and no pay button; the agreed price is shown
+              for reference. With pay up front, the client pays the whole price first and WorkHive holds it. The freelancer's advance is released straight away,
+              and the rest when the client approves the work, or automatically 7 days after the latest delivery if the client doesn't approve or ask for changes.
+              Payments currently run in test mode. See <Link to="/pricing">Pricing</Link>.
             </p>
             <h3>If I pay here, who receives the money?</h3>
             <p>
-              For a new project you can't pay through WorkHive, and WorkHive doesn't receive or pass on any money for it. How and when the client pays is for
-              the two of you to agree in writing before work starts. If anyone asks you to pay WorkHive for a new project, or for a password, code or PIN,
-              don't, and <Link to="/contact">tell us</Link>.
+              On a pay-up-front project, the client pays with the “Pay” button on the project (Razorpay's checkout, or crypto through Coinbase), WorkHive holds
+              the money, and it goes to the freelancer as described above, or back to the client if it's refunded. These payments currently run in test mode. On a
+              project hired without paying through WorkHive, nothing is paid on the site: how and when the client pays is for the two of you to agree in writing
+              before work starts. If anyone asks you to pay WorkHive any other way, or for a password, code or PIN, don't, and <Link to="/contact">tell us</Link>.
             </p>
             <h3>What happens to a payment from an older project?</h3>
             <p>

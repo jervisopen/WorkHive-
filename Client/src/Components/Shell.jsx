@@ -81,9 +81,18 @@ const Band = styled.section`
     line-height: 1.5;
     color: var(--fl-ink-2);
   }
+  /* The words and the picture may shrink (a fixed-width picture pushed past the edge on
+     mid-size screens); the buttons keep their size. */
+  .band-copy {
+    min-width: 0;
+  }
+  .band-actions {
+    flex-shrink: 0;
+  }
   .band-art {
-    flex: 0 0 auto;
-    width: clamp(280px, 38vw, 480px);
+    flex: 0 1 auto;
+    min-width: 0;
+    width: clamp(200px, 38vw, 480px);
   }
   .band-actions {
     display: flex;
@@ -178,7 +187,10 @@ export const Surface = styled.main`
   }
   /* A button waiting on the server keeps its colour and shows a spinner; only truly unavailable ones fade. */
   .fl-btn:disabled:not([aria-busy="true"]) {
-    opacity: 0.55;
+    /* Grey, not a faded accent: a dimmed yellow still reads as clickable. */
+    opacity: 1;
+    background: var(--fl-line);
+    color: var(--fl-ink-3);
     transform: none;
     box-shadow: none;
   }

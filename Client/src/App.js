@@ -45,7 +45,7 @@ const Home = () => {
         const data = await res.json();
         if (data && data.name) {
           setUsername(data.firstName || String(data.name).split(" ")[0]);
-          dispatch({ type: "USER", payload: true });
+          dispatch({ type: "USER", payload: data.role || true });
         }
       } catch (err) {
         // Not signed in or API unreachable: the page works without a greeting.
@@ -678,7 +678,8 @@ const Page = styled.main`
       flex-basis: calc(100% - 40px);
     }
     .select {
-      flex: 1;
+      /* Its own row: sharing one with Search cut "All categories" short. */
+      flex: 1 1 100%;
       border-left: 0;
       border-top: 2px solid var(--fl-line);
       padding-top: 6px;
@@ -689,7 +690,7 @@ const Page = styled.main`
       padding-left: 0;
     }
     .go {
-      flex: 1;
+      flex: 1 1 100%;
       margin-top: 6px;
     }
     .chips {

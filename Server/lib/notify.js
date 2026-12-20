@@ -25,7 +25,7 @@ const publicKey = () => (pushReady() ? process.env.VAPID_PUBLIC_KEY : null);
 const push = async (userId, payload) => {
     if (!pushReady()) return;
     const subs = await PushSubscription.find({ user: userId }).lean();
-    await Promise.all(subs.map((s) => webpush.sendNotification({ endpoint: s.endpoint, keys: s.keys }, JSON.stringify(payload), { TTL: 24 * 3600, timeout: 4000, urgency: 'normal' })
+    await Promise.all(subs.map((s) => webpush.sendNotification({ endpoint: s.endpoint, keys: s.keys }, JSON.stringify(payload), { TTL: 24 * 3600, timeout: 2500, urgency: 'normal' })
         .catch((err) => {
             // the browser unsubscribed or the address expired: forget it
             if (err && (err.statusCode === 404 || err.statusCode === 410)) return PushSubscription.deleteOne({ _id: s._id });
@@ -53,7 +53,8 @@ const notify = async (userId, { side, kind, title, body, link = '/Dashboard', ke
 // ------------------------------------------------------------------ the words
 const nameOf = async (id) => {
     const u = id ? await User.findById(id).select('firstName name').lean() : null;
-    return (u && (u.firstName || String(u.name || '').split(' ')[0])) || 'Someone';
+    // The full name: a first word alone can mislead ("WorkHive QA Client" would read as "WorkHive").
+    return (u && String(u.name || u.firstName || '').trim().slice(0, 40)) || 'Someone';
 };
 const q = (t) => `“${String(t || 'your project').slice(0, 60)}”`;
 

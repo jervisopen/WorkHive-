@@ -17,7 +17,7 @@ router.use(['/conversations', '/messages', '/reports'], authenticate);
 
 const sideOf = (conv, userId) => (String(conv.client) === String(userId) ? 'client' : String(conv.freelancer) === String(userId) ? 'freelancer' : null);
 const otherSide = (side) => (side === 'client' ? 'freelancer' : 'client');
-const PERSON = 'name firstName role profile.kind profile.company.name';
+const PERSON = 'name firstName role deleted profile.kind profile.company.name';
 const displayName = (u) => (u ? (u.role === 'client' && u.profile && u.profile.kind === 'company' && u.profile.company && u.profile.company.name) || u.name : 'Deleted account');
 
 const loadConversation = async (req, res) => {
@@ -35,7 +35,7 @@ const summary = async (conv, side) => {
     const contract = conv.contract ? await Contract.findById(conv.contract).select('status title flow').lean() : null;
     return {
         _id: conv._id, side,
-        other: other ? { _id: other._id, name: displayName(other), role: other.role || otherSide(side) } : null,
+        other: other ? { _id: other._id, name: displayName(other), role: other.role || otherSide(side), ...(other.deleted ? { deleted: true } : {}) } : null,
         job: job && { _id: job._id, title: job.title, status: job.status },
         // flow 'direct' = a new project (no payment through WorkHive); null = an older escrow contract
         contract: contract && { _id: contract._id, status: contract.status, flow: contract.flow || null },
@@ -91,6 +91,8 @@ router.post('/conversations', wrap(async (req, res) => {
 router.get('/conversations', wrap(async (req, res) => {
     const convs = await Conversation.find({ $or: [{ client: req.userId }, { freelancer: req.userId }] }).sort({ 'last.at': -1, updatedAt: -1 }).limit(200);
     let list = await Promise.all(convs.map((c) => summary(c, sideOf(c, req.userId))));
+    // A conversation nobody wrote in, with an account that's gone, has nothing to show or reply to.
+    list = list.filter((c) => c.last || (c.other && !c.other.deleted));
     const q = clean(req.query.q, 60).toLowerCase();
     if (q) list = list.filter((c) => [c.other && c.other.name, c.job && c.job.title, c.last && c.last.body].some((t) => t && t.toLowerCase().includes(q)));
     res.json({ data: list });

@@ -91,7 +91,8 @@ const historyFor = async (user, side) => {
         id: String(e._id), contract: e.contract, title: title(e.contract),
         type: RELEASE_TYPES[e.source.type], provider: e.provider, mode: e.mode,
         amount: e.credit || e.debit, status: 'recorded', at: e.at,
-        reference: e.providerRef || e.journalId, receipt: e.journalId,
+        // A dispute release's provider reference is the client's refund; the release itself is the ledger entry.
+        reference: e.source.type === 'dispute_release' ? e.journalId : (e.providerRef || e.journalId), receipt: e.journalId,
     });
     // Older projects have their own payment records. Keep them visible without
     // treating an older provider payout as available in this wallet.

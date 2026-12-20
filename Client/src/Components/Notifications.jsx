@@ -388,6 +388,8 @@ const BellWrap = styled.div`
     cursor: var(--fl-cursor-pointer);
   }
   .list {
+    /* The panel sits inside the header, whose nav list is a flex row. */
+    display: block;
     margin: 0;
     padding: 6px;
     list-style: none;

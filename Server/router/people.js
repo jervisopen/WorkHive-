@@ -15,6 +15,35 @@ const router = express.Router();
 const url = (v) => { const s = clean(v, 300); return /^https?:\/\/[^\s]+\.[^\s]+$/i.test(s) ? s : ''; };
 const entries = (v, max, shape) => (Array.isArray(v) ? v : []).slice(0, max).map(shape).filter((e) => Object.values(e).some((x) => (Array.isArray(x) ? x.length : x)));
 
+// A rate in rupees, stored in paise. Empty clears it; anything else must be a
+// whole amount in range, so a bad value is refused instead of quietly dropped.
+const RATE_MIN = 100;
+const RATE_MAX = 1000000;
+const RATE_ERROR = 'Enter a rate between ₹100 and ₹10,00,000, or leave it empty.';
+const rateFrom = (v) => {
+    const s = String(v == null ? '' : v).replace(/[,₹\s]/g, '');
+    if (!s) return null;
+    if (!/^\d+(\.\d{1,2})?$/.test(s)) return undefined;
+    const n = Number(s);
+    return n >= RATE_MIN && n <= RATE_MAX ? Math.round(n * 100) : undefined;
+};
+
+// A link someone typed that isn't a web address is refused, not quietly emptied.
+const LINK_ERROR = "This isn't a web address. Paste the full link, starting with https://";
+const badLink = (v) => Boolean(String(v == null ? '' : v).trim()) && !url(v);
+const refusedField = (b, role) => {
+    if (role !== 'client') {
+        if (rateFrom(b.rate) === undefined) return { field: 'rate', error: RATE_ERROR };
+        for (const [kind, key] of [['portfolio', 'link'], ['certifications', 'url']]) {
+            const list = Array.isArray(b[kind]) ? b[kind].slice(0, 12) : [];
+            const i = list.findIndex((e) => e && badLink(e[key]));
+            if (i >= 0) return { field: `${kind}.${i}.${key}`, error: LINK_ERROR };
+        }
+    }
+    if (role !== 'freelancer' && b.company && badLink(b.company.website)) return { field: 'company.website', error: LINK_ERROR };
+    return null;
+};
+
 // What a person may set on their own profile. The other side's fields are ignored.
 const profileFromBody = (b, role) => {
     const p = {
@@ -22,10 +51,10 @@ const profileFromBody = (b, role) => {
         timezone: clean(b.timezone, 60), languages: list(b.languages, 8, 30), updatedAt: new Date(),
     };
     if (role !== 'client') {
-        const rate = Number(String(b.rate || '').replace(/[,₹\s]/g, ''));
+        const rate = rateFrom(b.rate);
         Object.assign(p, {
             skills: list(b.skills, 20, 40),
-            rate: Number.isFinite(rate) && rate >= 100 && rate <= 1000000 ? Math.round(rate * 100) : undefined,
+            rate: rate === null ? undefined : rate,
             rateType: pick(b.rateType, ['hourly', 'project']),
             availability: pick(b.availability, ['available', 'limited', 'unavailable']),
             hoursPerWeek: Number.isFinite(Number(b.hoursPerWeek)) && b.hoursPerWeek !== '' ? Math.min(80, Math.max(0, Math.round(Number(b.hoursPerWeek)))) : undefined,
@@ -97,6 +126,8 @@ const publicPerson = async (user) => {
 // ---- your own profile
 router.put('/me/profile', authenticate, wrap(async (req, res) => {
     const user = req.rootUser;
+    const bad = refusedField(req.body || {}, user.role);
+    if (bad) return fail(res, 422, bad.error, { field: bad.field });
     user.profile = { ...((user.profile && user.profile.toObject && user.profile.toObject()) || {}), ...profileFromBody(req.body || {}, user.role) };
     await user.save();
     res.json(user.toPublic());

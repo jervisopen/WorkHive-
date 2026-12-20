@@ -17,7 +17,8 @@ import MessageButton from "./MessageButton";
 import { swap } from "../motion/tokens";
 import { STATUS, isLegacy, moneyMode } from "./projectStatus";
 
-export const nameOf = (u) => (u ? u.firstName || u.name || "Someone" : "Someone");
+// The full name: a first word alone can mislead ("WorkHive QA Client" would read as "WorkHive").
+export const nameOf = (u) => (u ? (u.name || u.firstName || "Someone").trim() : "Someone");
 const fullDate = (d) => new Date(d).toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" });
 const iso = (d) => {
   const t = new Date(d);
@@ -208,19 +209,21 @@ function NoteForm({ id, open: openLabel, label, hint, send, sendBusy, emptyError
 // The freelancer's delivery: a note and a button. Shows the client's latest change request above it.
 // The same checks the server makes, so a mistake shows before anything is sent.
 export const MAX_LINKS = 5;
+// n numbers the link in a list; without it (a single link field) it is "The link".
 export const checkLink = (text, n) => {
+  const L = n ? `Link ${n}` : "The link";
   const t = text.trim();
   if (!t) return null;
-  if (t.length > 500) return `Link ${n} is too long. Use a shorter share link.`;
+  if (t.length > 500) return `${L} is too long. Use a shorter share link.`;
   let u;
   try {
     u = new URL(/^[a-z][a-z0-9+.-]*:/i.test(t) ? t : `https://${t}`);
   } catch (e) {
-    return `Link ${n} isn't a web address. Paste the full link, like https://drive.google.com/…`;
+    return `${L} isn't a web address. Paste the full link, like https://drive.google.com/…`;
   }
-  if (!/^https?:$/.test(u.protocol)) return `Link ${n} must be a web link starting with https://.`;
-  if (u.username || u.password) return `Link ${n} has a login in it. Share a link that doesn't include a password.`;
-  if (!u.hostname.includes(".") || /\s/.test(t)) return `Link ${n} isn't a web address. Paste the full link, like https://drive.google.com/…`;
+  if (!/^https?:$/.test(u.protocol)) return `${L} must be a web link starting with https://.`;
+  if (u.username || u.password) return `${L} has a login in it. Share a link that doesn't include a password.`;
+  if (!u.hostname.includes(".") || /\s/.test(t)) return `${L} isn't a web address. Paste the full link, like https://drive.google.com/…`;
   return null;
 };
 

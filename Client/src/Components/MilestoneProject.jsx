@@ -100,7 +100,14 @@ export default function MilestoneProject({ c: listed, side, pay, onChanged }) {
       </li>
     );
 
-  const st = CONTRACT[v.status] || { label: v.status, tone: "wait" };
+  // While the project runs, say where the work actually is: delivered or disputed, not just "In progress".
+  const ms = v.milestones || [];
+  const st =
+    v.status === "active" && ms.some((m) => m.moneyStatus === "disputed")
+      ? { label: "Disputed", tone: "held" }
+      : v.status === "active" && ms.length > 0 && ms.every((m) => m.workStatus === "submitted")
+        ? { label: "Work delivered", tone: "wait" }
+        : CONTRACT[v.status] || { label: v.status, tone: "wait" };
   const P = v.providerName;
   const held = v.paymentMode === "d_split_hold";
   const yours = isYourTurn(v, side, vendor);
@@ -885,7 +892,7 @@ function SubmitUpfront({ m, otherName, busy, sending, send, close }) {
     e.preventDefault();
     const link = url.trim();
     if (!link) return showError("Add a link to the work.");
-    const why = checkLink(link, 1);
+    const why = checkLink(link);
     if (why) return showError(why);
     setError("");
     const r = await send({ note: note.trim(), links: [{ url: link }] });

@@ -49,7 +49,10 @@ const PrivacyPage = () => {
               </ul>
               <h3>Payments on older projects</h3>
               <ul>
-                <li>WorkHive doesn't take payment for new projects, so we don't collect payment or bank details for them.</li>
+                <li>
+                  On new pay-up-front projects (test mode), card and UPI details go straight to Razorpay and crypto payments go through Coinbase; we never see or
+                  store card, bank or wallet details. Projects hired without paying through WorkHive take no payment at all.
+                </li>
                 <li>
                   For older projects that took a payment: card, UPI and bank details entered at checkout went straight to Razorpay, and we never saw or stored
                   them. We keep Razorpay's order, payment, transfer and refund references, and each older project's payment status.

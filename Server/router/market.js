@@ -290,7 +290,13 @@ router.post('/jobs/:id/proposals', authenticate, needSide('freelancer'), wrap(as
     // the advance: 10-50% of the price, released as soon as the client pays (30% if not given)
     const advancePct = b.advancePct == null || b.advancePct === '' ? 30 : Number(b.advancePct);
     if (!Number.isInteger(advancePct) || advancePct < 10 || advancePct > 50) return fail(res, 422, 'Choose an advance between 10% and 50%.');
-    const p = await new Proposal({ job: job._id, freelancer: req.userId, client: job.postedBy, amount: toPaise(rupees), duration, coverLetter: coverLetter.slice(0, 4000), advancePct }).save();
+    let p;
+    try {
+        p = await new Proposal({ job: job._id, freelancer: req.userId, client: job.postedBy, amount: toPaise(rupees), duration, coverLetter: coverLetter.slice(0, 4000), advancePct }).save();
+    } catch (err) {
+        if (err && err.code === 11000) return fail(res, 409, 'You have already sent a proposal for this job.');
+        throw err;
+    }
     // A delete can happen between checking the job and saving the proposal.
     if (await Job.exists({ _id: job._id, deletedAt: { $ne: null } })) {
         await Proposal.updateOne({ _id: p._id, status: 'pending' }, { $set: { status: 'declined' } });

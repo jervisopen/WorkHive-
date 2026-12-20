@@ -46,8 +46,8 @@ const ContactPage = () => {
       <section>
         <h2>Keep your codes to yourself</h2>
         <p>
-          We will never ask for your password, OTP, UPI PIN or card details by email, phone or message. WorkHive doesn't take payment for new projects, so a
-          request to pay WorkHive for one isn't from us. If someone asks you for any of these, report them.
+          We will never ask for your password, OTP, UPI PIN or card details by email, phone or message. The only way to pay through WorkHive is the “Pay” button on
+          a pay-up-front project, so any other request to pay WorkHive isn't from us. If someone asks you for any of these, report them.
         </p>
       </section>
     </LegalPage>

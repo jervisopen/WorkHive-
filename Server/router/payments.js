@@ -112,7 +112,7 @@ const contractView = async (c, role) => {
     ]);
     const User = require('../model/userSchema');
     const fl = await User.findById(c.freelancer).select('firstName name').lean();
-    const flName = (fl && (fl.firstName || fl.name)) || 'the freelancer';
+    const flName = (fl && (fl.name || fl.firstName)) || 'the freelancer';
     return {
         _id: c._id, title: c.title, status: c.status, role, plan: c.plan || 'milestones', advancePct: c.advancePct || null, autoReleaseDays: svc.AUTO_RELEASE_DAYS, paymentMode: c.paymentMode, provider: c.provider, providerName: providerName(c.provider), providerMode: c.providerMode,
         client: c.client, freelancer: c.freelancer, terms: c.terms, feeSchedule: c.feeSchedule, totals: c.totals,
