@@ -122,7 +122,6 @@ const contractView = async (c, role) => {
                 }),
                 changeRequests: m.changeRequests, approvedAt: m.approvedAt || null,
                 submissionNumber: (m.submissions || []).length,
-                revisionsRemaining: c.plan === 'upfront' ? svc.remainingRevisions(c, m) : null,
                 advanceAmount: m.advanceAmount || 0, advanceReleasedAt: m.advanceReleasedAt || null, finalReleasedAt: m.finalReleasedAt || null, releasedBy: m.releasedBy || null,
                 autoReleaseAt: svc.autoReleaseAt(m),
                 held: c.plan === 'upfront' ? svc.heldOf(m) : null,

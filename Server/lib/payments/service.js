@@ -94,11 +94,8 @@ const createOffer = async ({ client, proposalId, milestones, terms, meta }) => {
     const advancePct = upfront ? Math.min(50, Math.max(10, Number(p.advancePct) || 30)) : undefined;
     // the advance in whole rupees, so neither part has paise in it
     if (upfront) ms[0].advanceAmount = Math.round((ms[0].amount * advancePct) / 10000) * 100;
-    const revisionsAllowed = terms && terms.revisionsAllowed != null ? Number(terms.revisionsAllowed) : 1;
-    if (!Number.isInteger(revisionsAllowed) || revisionsAllowed < 0 || revisionsAllowed > 10) no(422, 'Choose between 0 and 10 included revision rounds.', 'revisions');
     const t = {
         version: 'test-1', scope: String((terms && terms.scope) || '').slice(0, 4000), deliverables: String((terms && terms.deliverables) || '').slice(0, 4000),
-        revisionsAllowed,
         startRule: 'fund_then_work',
     };
     const fee = { commissionBps: bps, commissionPayer: 'freelancer' };
@@ -300,12 +297,8 @@ const PAID = ['paid_to_freelancer', 'held_by_provider', 'collected', 'held_by_wo
 const startWork = ({ c, m, userId }) => work(m, ['not_started'], { workStatus: 'in_progress' }, userActor(userId, 'freelancer'), 'milestone.started',
     c.terms.startRule === 'fund_then_work' ? { filter: { moneyStatus: { $in: PAID } }, why: "Don't start yet: the client hasn't paid this milestone." } : {});
 
-// The client gets review material immediately. Final URLs stay unavailable until release.
+// Older submissions may include separate final URLs that stay unavailable until release.
 const reviewLinkIdentity = (link) => { const url = new URL(link.url); url.hash = ''; return url.href; };
-const remainingRevisions = (c, m) => {
-    const agreed = c.terms && Number.isInteger(c.terms.revisionsAllowed) ? c.terms.revisionsAllowed : 1;
-    return Math.max(0, agreed - (m.changeRequests || []).length);
-};
 const requireCurrentDelivery = (m, submissionNumber) => {
     const current = (m.submissions || []).length;
     if (!current || submissionNumber !== current) no(409, 'The delivery has changed or is not selected. Refresh and review the latest submission.', 'delivery_changed');
@@ -314,11 +307,9 @@ const submitWork = ({ c, m, userId, note, links, finalLinks }) => {
     const text = String(note || '').trim().slice(0, 4000);
     const upfront = c && c.plan === 'upfront';
     if (upfront) {
-        if (!(links && links.length)) no(422, 'Add a reviewable preview link, such as a demo, screenshot, or watermarked sample.', 'preview_required');
-        if (!(finalLinks && finalLinks.length)) no(422, 'Add at least one link to the final files.', 'final_links');
-        const previewUrls = new Set(links.map(reviewLinkIdentity));
-        if (finalLinks.some((link) => previewUrls.has(reviewLinkIdentity(link)))) no(422, 'Use separate preview and final file links.', 'same_delivery_link');
-        if (text.length < 10) no(422, 'Describe what you delivered and what the client should review.', 'review_note');
+        if (!(links && links.length)) no(422, 'Add a link to the work for the client to review.', 'preview_required');
+        const deliveryUrls = new Set(links.map(reviewLinkIdentity));
+        if (finalLinks && finalLinks.some((link) => deliveryUrls.has(reviewLinkIdentity(link)))) no(422, 'Use separate links if submitting locked final files.', 'same_delivery_link');
     }
     if (!text && !(links && links.length) && !(finalLinks && finalLinks.length)) no(422, 'Add a link to the work, or a note saying where to find it.', 'empty');
     return work(m, ['in_progress', 'changes_requested'], { workStatus: 'submitted' }, userActor(userId, 'freelancer'), 'milestone.submitted',
@@ -331,7 +322,6 @@ const askChanges = ({ c, m, userId, note, submissionNumber }) => {
     if (upfront) {
         requireCurrentDelivery(m, submissionNumber);
         if (reason.length < 10) no(422, 'Describe the specific changes needed in the agreed work.', 'review_note');
-        if (remainingRevisions(c, m) === 0) no(409, 'The agreed revision rounds are used. If the work still does not meet the agreement, open a dispute.', 'revision_limit');
     }
     return work(m, ['submitted'], { workStatus: 'changes_requested' }, userActor(userId, 'client'), 'milestone.changes_requested',
         { push: { changeRequests: { at: new Date(), note: reason } }, filter: upfront ? { moneyStatus: 'held_by_workhive', version: m.version } : { moneyStatus: { $ne: 'disputed' } }, why: 'The delivery is no longer available for review. Refresh the page.' });
@@ -597,7 +587,7 @@ const processEvent = async (a, ev) => {
 };
 
 module.exports = {
-    sendCrypto, openDispute, offerSplit, answerOffer, settleDispute, heldOf, remainingRevisions, DISPUTE_DAYS,
+    sendCrypto, openDispute, offerSplit, answerOffer, settleDispute, heldOf, DISPUTE_DAYS,
     Refusal, setUpVendor, syncVendor, vendorFor, createOffer, acceptOffer, endOffer, startPayment, confirmReturn, autoReleaseAt, autoReleaseDue, AUTO_RELEASE_DAYS,
     resyncPayment, resyncRefund, startWork, submitWork, askChanges, approve, requestRelease, refundMilestone, canRefund, processEvent,
 };

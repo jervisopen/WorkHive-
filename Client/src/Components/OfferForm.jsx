@@ -25,7 +25,6 @@ export default function OfferForm(props) {
 function UpfrontOffer({ proposal, freelancerName, pay, onSend, onCancel, busy }) {
   const uid = useId();
   const [scope, setScope] = useState("");
-  const [revisions, setRevisions] = useState(1);
   const total = proposal.amount;
   const pct = Math.min(50, Math.max(10, proposal.advancePct || 30));
   const advance = Math.round((total * pct) / 10000) * 100;
@@ -33,7 +32,7 @@ function UpfrontOffer({ proposal, freelancerName, pay, onSend, onCancel, busy })
   const submit = async (e) => {
     e.preventDefault();
     if (tooBig) return;
-    await onSend({ proposal: proposal._id, terms: { scope: scope.trim(), revisionsAllowed: revisions } });
+    await onSend({ proposal: proposal._id, terms: { scope: scope.trim() } });
   };
   return (
     <Form className="offer-form" onSubmit={submit} noValidate aria-labelledby={`${uid}-h`}>
@@ -53,19 +52,12 @@ function UpfrontOffer({ proposal, freelancerName, pay, onSend, onCancel, busy })
         </div>
       </dl>
       <p className="hint">
-        After {freelancerName} accepts, you pay the whole {rupees(total)} through {pay.providerName}. WorkHive holds it: the advance goes to {freelancerName} straight away so they can start, and the rest when you approve the work. You review the preview first. The remaining balance is due for automatic release after seven days if you take no action. A revision request pauses the deadline, and a dispute freezes the balance. Final file links open on release.
+        After {freelancerName} accepts, you pay the whole {rupees(total)} through {pay.providerName}. WorkHive holds it: the advance goes to {freelancerName} straight away so they can start, and the rest when you approve the work. You review the delivered work first. The remaining balance is due for automatic release after seven days if you take no action. You can request revisions whenever work is submitted. A revision request pauses the deadline, and a dispute freezes the balance.
       </p>
       {tooBig && <p className="fl-error" role="alert">{`A project paid through WorkHive can be at most ${rupees(pay.maxMilestone)}. Hire without paying through WorkHive instead.`}</p>}
       <div className="fl-field">
         <label htmlFor={`${uid}-scope`}>What's included (optional)</label>
-        <textarea id={`${uid}-scope`} rows={2} maxLength={4000} value={scope} onChange={(e) => setScope(e.target.value)} placeholder="The work, what you'll receive, and how many rounds of changes." />
-      </div>
-      <div className="fl-field">
-        <label htmlFor={`${uid}-revisions`}>Included revision rounds</label>
-        <select id={`${uid}-revisions`} value={revisions} onChange={(e) => setRevisions(Number(e.target.value))}>
-          {Array.from({ length: 11 }, (_, n) => <option key={n} value={n}>{n} {n === 1 ? "round" : "rounds"}</option>)}
-        </select>
-        <p className="hint">The freelancer agrees to this limit when accepting the offer. Unresolved problems can be raised through a dispute.</p>
+        <textarea id={`${uid}-scope`} rows={2} maxLength={4000} value={scope} onChange={(e) => setScope(e.target.value)} placeholder="The work and what you’ll receive." />
       </div>
       <div className="row">
         <ActionButton type="submit" busy={busy} busyLabel="Sending the offer" disabled={tooBig}>
@@ -126,7 +118,7 @@ function MilestoneOffer({ proposal, freelancerName, jobTitle, pay, onSend, onCan
 
       <div className="fl-field">
         <label htmlFor={`${uid}-scope`}>What's included (optional)</label>
-        <textarea id={`${uid}-scope`} rows={2} maxLength={4000} value={scope} onChange={(e) => setScope(e.target.value)} placeholder="The work, what you'll receive, and how many rounds of changes." />
+        <textarea id={`${uid}-scope`} rows={2} maxLength={4000} value={scope} onChange={(e) => setScope(e.target.value)} placeholder="The work and what you’ll receive." />
       </div>
 
       <ol className="ms-edit">

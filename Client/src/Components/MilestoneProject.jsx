@@ -12,7 +12,7 @@ import { api, rupees } from "../Helpers/api";
 import ActionButton from "./ActionButton";
 import MessageButton from "./MessageButton";
 import PayChooser from "./PayChooser";
-import { Confirm, On, nameOf, SubmitWork, DeliveryLinks, checkLink, MAX_LINKS } from "./ProjectCard";
+import { Confirm, On, nameOf, SubmitWork, DeliveryLinks, checkLink } from "./ProjectCard";
 
 // Razorpay's checkout script, loaded once, only when someone pays
 const loadScript = (src) =>
@@ -183,7 +183,7 @@ export default function MilestoneProject({ c: listed, side, pay, onChanged }) {
         )}
         <p className="hint">
           {upfront
-            ? `The client pays the whole price first and WorkHive holds it. The advance goes to ${side === "freelancer" ? "you" : otherName} as soon as it's paid; the rest when ${side === "client" ? "you approve" : "the client approves"} the work, or automatically ${v.autoReleaseDays} days after delivery. The final files open for the client once it's released.`
+            ? `The client pays the whole price first and WorkHive holds it. The advance goes to ${side === "freelancer" ? "you" : otherName} as soon as it's paid; the rest when ${side === "client" ? "you approve" : "the client approves"} the work, or automatically ${v.autoReleaseDays} days after delivery.`
             : v.paymentMode === "p_collect"
             ? `Each milestone is paid through ${P}'s checkout. Payouts to freelancers aren't connected, so payments aren't passed on to ${side === "freelancer" ? "you" : otherName}.`
             : held
@@ -265,7 +265,7 @@ function Offer({ v, side, otherName, vendor, P, busy, act, post, loadVendor, tes
   return (
     <>
       <p className="say">{ready ? "Read the offer. If it's right, accept it." : `Read the offer. If it's right, set up a payment account with ${P}, then accept it.`}</p>
-      {v.plan === "upfront" && <p className="hint">{v.terms?.revisionsAllowed ?? 1} included revision rounds. Each delivery has a seven-day review period.</p>}
+      {v.plan === "upfront" && <p className="hint">Each delivery has a seven-day review period. Revisions can be requested as needed.</p>}
       {v.terms && v.terms.scope && (
         <div className="callout plain">
           <p className="c-head">What's included</p>
@@ -545,9 +545,9 @@ function Milestone({ m, v, side, otherName, flName, P, busy, act, post, openChec
           <p className="c-head">
             <FiPackage aria-hidden /> {side === "freelancer" ? "You" : otherName} sent the work on <On d={lastSub.at} />
           </p>
-          {v.plan === "upfront" && <p className="c-sub">Review preview · delivery {m.submissionNumber || m.submissions.length}</p>}
+          {v.plan === "upfront" && <p className="c-sub">Delivery {m.submissionNumber || m.submissions.length}</p>}
           <DeliveryLinks links={lastSub.links} />
-          {side === "client" && v.plan === "upfront" && !lastSub.links?.length && <p className="hint">This delivery has no preview link. Request a reviewable preview or open a dispute if you cannot inspect the work.</p>}
+          {side === "client" && v.plan === "upfront" && !lastSub.links?.length && <p className="hint">This delivery has no work link. Request changes or open a dispute if you cannot inspect the work.</p>}
           {lastSub.note && <p className="quote">“{lastSub.note}”</p>}
           {lastSub.finalLinks && lastSub.finalLinks.length > 0 && (
             <>
@@ -675,7 +675,7 @@ function Milestone({ m, v, side, otherName, flName, P, busy, act, post, openChec
               open={side === "client" ? "Report a problem / open dispute" : "Open a dispute"}
               icon={<FiAlertTriangle aria-hidden />}
               label={side === "client" ? "What's wrong with the work?" : "What's the problem?"}
-              hint={`The remaining ${rupees(m.held)} and final files stay locked during the dispute. You and ${otherName} can agree a split, or WorkHive reviews the dispute after 7 days.`}
+              hint={`The remaining ${rupees(m.held)} stays held during the dispute. You and ${otherName} can agree a split, or WorkHive reviews the dispute after 7 days.`}
               minLength={10}
               send="Open the dispute"
               busy={busy === k("dispute")}
@@ -699,16 +699,15 @@ function Milestone({ m, v, side, otherName, flName, P, busy, act, post, openChec
 // The client reviews the latest prepaid delivery before releasing its balance.
 function UpfrontReview({ m, v, otherName, busy, act, post, k, path, id }) {
   const [reviewed, setReviewed] = useState(false);
-  const remaining = m.revisionsRemaining;
   return (
     <section className="callout review-delivery" aria-labelledby={`${id}-review-title`}>
       <h5 id={`${id}-review-title`}>Review delivery {m.submissionNumber}</h5>
-      <p>Open the preview links above, read the delivery note, and check the work against your agreement. Request changes or open a dispute if a preview is inaccessible or the work falls short.</p>
+      <p>Open the work link above and check the delivery against your agreement. Request changes or open a dispute if you cannot access the work or it falls short.</p>
       {v.terms?.scope && <p className="review-scope"><strong>Agreed work</strong><br />{v.terms.scope}</p>}
       {m.autoReleaseAt && (
         <p className="review-deadline"><FiClock aria-hidden /> <strong>Review deadline</strong> <time dateTime={m.autoReleaseAt}>{new Date(m.autoReleaseAt).toLocaleString("en-IN", { dateStyle: "medium", timeStyle: "short" })}</time>. The balance is due for automatic release after this deadline if you take no action.</p>
       )}
-      <p><strong>{rupees(m.held)} awaiting release</strong> from your upfront payment. Approval unlocks the final file links.</p>
+      <p><strong>{rupees(m.held)} awaiting release</strong> from your upfront payment.</p>
       <label className="review-check">
         <input type="checkbox" checked={reviewed} onChange={(e) => setReviewed(e.target.checked)} disabled={!!busy} />
         <span>I reviewed this delivery and am satisfied it matches the agreed work.</span>
@@ -717,20 +716,14 @@ function UpfrontReview({ m, v, otherName, busy, act, post, k, path, id }) {
         key={reviewed ? "confirmed" : "unconfirmed"}
         label="Approve and release"
         icon={<FiCheck aria-hidden />}
-        question={`Release ${rupees(m.held)} from your already-funded balance to ${otherName}? This records your approval and opens the final file links. This can't be undone.`}
+        question={`Release ${rupees(m.held)} from your already-funded balance to ${otherName}? This records your approval. This can't be undone.`}
         yes="Release balance"
         k={k("approve")}
-        run={() => act(k("approve"), () => post(path("approve"), { reviewed, submissionNumber: m.submissionNumber }), `Work approved. ${rupees(m.held)} released from your upfront payment and final files are open.`)}
+        run={() => act(k("approve"), () => post(path("approve"), { reviewed, submissionNumber: m.submissionNumber }), `Work approved. ${rupees(m.held)} released from your upfront payment.`)}
         disabled={!reviewed || !!busy}
       />
-      {remaining > 0 ? (
-        <>
-          <p className="hint">{remaining} included revision {remaining === 1 ? "round remaining" : "rounds remaining"}. A change request pauses automatic release until a new delivery is submitted.</p>
-          <NoteAction id={`${id}-review-changes`} open="Request changes" icon={<FiRotateCcw aria-hidden />} label={`What should ${otherName} change?`} hint="Describe the specific issue within the agreed work." send="Send revision request" minLength={10} busy={busy === k("changes")} disabled={!!busy} onSend={(note) => act(k("changes"), () => post(path("changes"), { note, submissionNumber: m.submissionNumber }), `Revision requested from ${otherName}.`)} />
-        </>
-      ) : (
-        <p className="hint">All included revision rounds have been used. If the work still falls short, open a dispute below.</p>
-      )}
+      <p className="hint">A change request pauses automatic release until a new delivery is submitted.</p>
+      <NoteAction id={`${id}-review-changes`} open="Request changes" icon={<FiRotateCcw aria-hidden />} label={`What should ${otherName} change?`} hint="Describe the specific issue within the agreed work." send="Send revision request" minLength={10} busy={busy === k("changes")} disabled={!!busy} onSend={(note) => act(k("changes"), () => post(path("changes"), { note, submissionNumber: m.submissionNumber }), `Revision requested from ${otherName}.`)} />
     </section>
   );
 }
@@ -819,7 +812,7 @@ function DisputePanel({ m, side, otherName, busy, act, post, k, path }) {
       </p>
       <p className="quote">“{d.reason}”</p>
       <p className="hint">
-        WorkHive holds {rupees(held)} and the final files stay locked. Agree how to split it here. If you can't agree by <On d={d.decideAfter} />, WorkHive
+        WorkHive holds {rupees(held)} during the dispute. Agree how to split it here. If you can't agree by <On d={d.decideAfter} />, WorkHive
         decides after looking at the work and your messages.
       </p>
       {pending && (
@@ -873,103 +866,45 @@ function DisputePanel({ m, side, otherName, busy, act, post, k, path }) {
   );
 }
 
-// Pay up front: preview links the client sees now, and the final files, which stay locked until
-// the payment is released. The server checks the links again and hides the final ones.
-const blankLinks = () => [{ url: "", label: "" }];
-function LinkRows({ id, legend, hint, rows, setRows, bad, refs, placeholder }) {
-  const set = (i, key, value) => setRows(rows.map((l, j) => (j === i ? { ...l, [key]: value } : l)));
-  return (
-    <fieldset className="links-set" aria-describedby={`${id}-hint`}>
-      <legend>{legend}</legend>
-      <p className="hint" id={`${id}-hint`}>
-        {hint}
-      </p>
-      {rows.map((l, i) => (
-        <div className="link-row" key={i} data-invalid={bad === i || undefined}>
-          <div className="fl-field">
-            <label htmlFor={`${id}-url-${i}`}>Link {rows.length > 1 ? i + 1 : ""}</label>
-            <input id={`${id}-url-${i}`} ref={(el) => (refs.current[i] = el)} type="url" inputMode="url" autoComplete="off" spellCheck={false} maxLength={500} placeholder="https://" value={l.url} onChange={(e) => set(i, "url", e.target.value)} aria-invalid={bad === i} />
-          </div>
-          <div className="fl-field">
-            <label htmlFor={`${id}-label-${i}`}>Name (optional)</label>
-            <input id={`${id}-label-${i}`} type="text" maxLength={60} placeholder={placeholder} value={l.label} onChange={(e) => set(i, "label", e.target.value)} />
-          </div>
-          {rows.length > 1 && (
-            <button type="button" className="fl-btn fl-btn--line link-remove" onClick={() => setRows(rows.filter((_, j) => j !== i))} aria-label={`Remove link ${i + 1}`}>
-              Remove
-            </button>
-          )}
-        </div>
-      ))}
-      {rows.length < MAX_LINKS && (
-        <button type="button" className="fl-btn fl-btn--line link-add" onClick={() => setRows([...rows, { url: "", label: "" }])}>
-          + Add another link
-        </button>
-      )}
-    </fieldset>
-  );
-}
+// Pay up front: one accessible work link and an optional delivery note.
 function SubmitUpfront({ m, otherName, busy, sending, send, close }) {
   const id = `up-${m._id}`;
-  const [preview, setPreview] = useState(blankLinks);
-  const [final, setFinal] = useState(blankLinks);
+  const [url, setUrl] = useState("");
   const [note, setNote] = useState("");
-  const [error, setError] = useState(null); // { set: 'links' | 'finalLinks' | 'note', index, text }
-  const pRefs = useRef([]);
-  const fRefs = useRef([]);
-  const noteRef = useRef(null);
-  const show = (set, index, text) => {
-    setError({ set, index, text });
-    const el = set === "links" ? pRefs.current[index] : set === "finalLinks" ? fRefs.current[index] : noteRef.current;
-    if (el) el.focus();
+  const [error, setError] = useState("");
+  const urlRef = useRef(null);
+  const showError = (message) => {
+    setError(message);
+    urlRef.current?.focus();
   };
-  const filled = (rows) => rows.filter((l) => l.url.trim()).map((l) => ({ url: l.url.trim(), ...(l.label.trim() ? { label: l.label.trim() } : {}) }));
   const submit = async (e) => {
     e.preventDefault();
-    for (const [set, rows] of [["links", preview], ["finalLinks", final]])
-      for (let i = 0; i < rows.length; i++) {
-        const why = checkLink(rows[i].url, i + 1);
-        if (why) return show(set, i, set === "finalLinks" ? why.replace(/^Link /, "Final link ") : why);
-      }
-    if (!filled(preview).length) return show("links", 0, "Add at least one reviewable preview link.");
-    if (!filled(final).length) return show("finalLinks", 0, `Add at least one link to the final files. ${otherName} gets them once the payment is released to you.`);
-    const linkIdentity = (text) => { const url = new URL(/^[a-z][a-z0-9+.-]*:/i.test(text) ? text : `https://${text}`); url.hash = ""; return url.href; };
-    const previewUrls = new Set(filled(preview).map((link) => linkIdentity(link.url)));
-    const duplicate = final.findIndex((link) => link.url.trim() && previewUrls.has(linkIdentity(link.url.trim())));
-    if (duplicate !== -1) return show("finalLinks", duplicate, "Use a separate link for the locked final files.");
-    if (note.trim().length < 10) return show("note", 0, "Describe what you delivered and what the client should review.");
-    setError(null);
-    const r = await send({ note: note.trim(), links: filled(preview), finalLinks: filled(final) });
-    if (r && r.ok) close();
-    else if (r && r.data) {
-      const field = r.data.field || ({ preview_required: "links", final_links: "finalLinks", same_delivery_link: "finalLinks", review_note: "note" })[r.data.code];
-      if (["links", "finalLinks", "note"].includes(field)) show(field, typeof r.data.index === "number" ? r.data.index : 0, r.data.error || "Check the delivery.");
-    }
+    const link = url.trim();
+    if (!link) return showError("Add a link to the work.");
+    const why = checkLink(link, 1);
+    if (why) return showError(why);
+    setError("");
+    const r = await send({ note: note.trim(), links: [{ url: link }] });
+    if (r?.ok) close();
+    else if (r?.data?.field === "links" || r?.data?.code === "preview_required") showError(r.data.error || "Check the work link.");
   };
-  const errFor = (set) =>
-    error && error.set === set ? (
-      <p className="fl-error" role="alert">
-        {error.text}
-      </p>
-    ) : null;
   return (
     <form className="note-form submit-work" onSubmit={submit} noValidate>
-      <LinkRows id={`${id}-p`} legend="Review preview (required)" hint={`${otherName} sees these immediately. Share a view-only demo, screenshots, or a watermarked sample that shows the agreed work. Keep editable files, downloads and credentials in the separate final files section.`} rows={preview} setRows={(r) => { setPreview(r); setError(null); }} bad={error && error.set === "links" ? error.index : -1} refs={pRefs} placeholder="Preview" />
-      {errFor("links")}
-      <LinkRows id={`${id}-f`} legend="Locked final files (required)" hint={`Use separate links. WorkHive reveals them when the remaining payment is released. Set permissions so ${otherName} can access the files once the links are revealed.`} rows={final} setRows={(r) => { setFinal(r); setError(null); }} bad={error && error.set === "finalLinks" ? error.index : -1} refs={fRefs} placeholder="Final files" />
-      {errFor("finalLinks")}
       <div className="fl-field">
-        <label htmlFor={`${id}-note`}>Delivery note (required)</label>
-        <textarea id={`${id}-note`} ref={noteRef} rows={3} maxLength={2000} value={note} onChange={(e) => setNote(e.target.value)} placeholder="What you delivered, and anything they should check first." />
+        <label htmlFor={`${id}-url`}>Work link (required)</label>
+        <input id={`${id}-url`} ref={urlRef} type="url" inputMode="url" autoComplete="off" spellCheck={false} maxLength={500} placeholder="https://" value={url} onChange={(e) => { setUrl(e.target.value); setError(""); }} aria-invalid={!!error} aria-describedby={`${id}-hint`} />
+        <p className="hint" id={`${id}-hint`}>Share a folder, file, or demo that {otherName} can review. Use view-only access where appropriate.</p>
+        {error && <p className="fl-error" role="alert">{error}</p>}
       </div>
-      {errFor("note")}
+      <div className="fl-field">
+        <label htmlFor={`${id}-note`}>Delivery note (optional)</label>
+        <textarea id={`${id}-note`} rows={3} maxLength={2000} value={note} onChange={(e) => setNote(e.target.value)} placeholder="Anything the client should know about the delivery." />
+      </div>
       <div className="row">
         <ActionButton type="submit" disabled={!!busy} busy={sending} busyLabel="Submitting your work">
           <FiPackage aria-hidden /> Submit the work
         </ActionButton>
-        <button type="button" className="fl-btn fl-btn-line" onClick={close}>
-          Cancel
-        </button>
+        <button type="button" className="fl-btn fl-btn-line" onClick={close}>Cancel</button>
       </div>
     </form>
   );

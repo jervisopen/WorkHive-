@@ -334,15 +334,17 @@ test('the contract completes once every milestone is finished, and the books add
     await assert.rejects(P.LedgerEntry.updateOne({}, { $set: { debit: 1 } }));
 });
 
-test('upfront release requires review of the latest delivery and respects agreed revisions', async () => {
+test('upfront release requires review of the latest delivery and allows repeated revisions', async () => {
     process.env.PAYMENTS_MODEL = 'p_collect';
     try {
         const proposal = await makeProposal(880);
         const offer = await call(client, 'POST', '/payments/offers', { proposal: proposal._id, terms: { scope: 'A working demo', revisionsAllowed: 1 } });
         assert.equal(offer.status, 201);
         const cid = offer.data._id;
-        assert.equal(offer.data.terms.revisionsAllowed, 1);
+        assert.equal(offer.data.terms.revisionsAllowed, undefined);
         assert.equal((await call(freelancer, 'POST', `/payments/contracts/${cid}/accept`, { termsHash: offer.data.terms.hash })).status, 200);
+        // Legacy offers with a stored revision limit also follow the unlimited revision flow.
+        await Contract.updateOne({ _id: cid }, { $set: { 'terms.revisionsAllowed': 1 } });
         const mid = (await ms(cid, 1))._id;
         const action = (who, name, body) => call(who, 'POST', `/payments/milestones/${mid}/${name}`, body);
         await pay(await ms(cid, 1));
@@ -351,14 +353,12 @@ test('upfront release requires review of the latest delivery and respects agreed
         const note = 'Please review the working demo and check the agreed features.';
         assert.equal((await action(freelancer, 'submit', { note, finalLinks })).data.code, 'preview_required');
         assert.equal((await action(freelancer, 'submit', { note, links: preview, finalLinks: [{ url: 'https://example.test/demo#same' }] })).data.code, 'same_delivery_link');
-        assert.equal((await action(freelancer, 'submit', { note: 'OK', links: preview, finalLinks })).data.code, 'review_note');
-        assert.equal((await action(freelancer, 'submit', { note, links: preview, finalLinks })).status, 200);
+        assert.equal((await action(freelancer, 'submit', { links: preview })).status, 200);
         let delivery = await ms(cid, 1);
         assert.equal(delivery.submissionNumber, 1);
-        assert.equal(delivery.revisionsRemaining, 1);
         assert.equal(delivery.submissions[0].links[0].url, preview[0].url);
         assert.equal(delivery.submissions[0].finalLinks, undefined);
-        assert.equal(delivery.submissions[0].finalLinksLocked, 1);
+        assert.equal(delivery.submissions[0].finalLinksLocked, 0);
         assert.ok(delivery.autoReleaseAt);
         assert.equal((await action(client, 'approve', { submissionNumber: 1 })).data.code, 'review_required');
         assert.equal((await action(client, 'changes', { submissionNumber: 1, note: 'No' })).data.code, 'review_note');
@@ -367,19 +367,24 @@ test('upfront release requires review of the latest delivery and respects agreed
         assert.equal(delivery.workStatus, 'changes_requested');
         assert.equal(delivery.autoReleaseAt, null);
         assert.equal((await action(client, 'refund', { reason: 'Changed my mind' })).status, 409);
-        assert.equal((await action(freelancer, 'submit', { note: 'Fixed the issue. Please review version two.', links: [{ url: 'https://example.test/demo-v2' }], finalLinks })).status, 200);
-        delivery = await ms(cid, 1);
-        assert.equal(delivery.submissionNumber, 2);
-        assert.equal(delivery.revisionsRemaining, 0);
-        assert.equal((await action(client, 'approve', { reviewed: true, submissionNumber: 1 })).data.code, 'delivery_changed');
-        assert.equal((await action(client, 'changes', { submissionNumber: 2, note: 'Please make another revision.' })).data.code, 'revision_limit');
-        const approved = await action(client, 'approve', { reviewed: true, submissionNumber: 2 });
+        for (let submissionNumber = 2; submissionNumber <= 12; submissionNumber++) {
+            assert.equal((await action(freelancer, 'submit', { links: [{ url: `https://example.test/demo-v${submissionNumber}` }] })).status, 200);
+            delivery = await ms(cid, 1);
+            assert.equal(delivery.submissionNumber, submissionNumber);
+            assert.ok(delivery.autoReleaseAt);
+            assert.equal((await action(client, 'approve', { reviewed: true, submissionNumber: submissionNumber - 1 })).data.code, 'delivery_changed');
+            if (submissionNumber < 12) {
+                assert.equal((await action(client, 'changes', { submissionNumber, note: 'Please make another revision.' })).status, 200);
+                assert.equal((await ms(cid, 1)).autoReleaseAt, null);
+            }
+        }
+        const approved = await action(client, 'approve', { reviewed: true, submissionNumber: 12 });
         assert.equal(approved.status, 200, JSON.stringify(approved.data));
         assert.equal(approved.data.status, 'completed');
         const released = approved.data.milestones[0];
         assert.equal(released.moneyStatus, 'released_by_workhive');
-        assert.equal(released.submissions[1].finalLinks[0].url, finalLinks[0].url);
-        assert.equal((await action(client, 'approve', { reviewed: true, submissionNumber: 2 })).status, 409);
+        assert.equal(released.submissions[11].links[0].url, 'https://example.test/demo-v12');
+        assert.equal((await action(client, 'approve', { reviewed: true, submissionNumber: 12 })).status, 409);
         assert.equal(await P.Payment.countDocuments({ milestone: mid, capturedOnce: true }), 1);
         assert.equal(await P.LedgerEntry.countDocuments({ 'source.type': 'final_release', 'source.id': String(mid) }), 2);
         assert.ok(await ledgerBalanced());
@@ -389,11 +394,10 @@ test('upfront release requires review of the latest delivery and respects agreed
 test('upfront disputes freeze release; an expired untouched review releases once', async () => {
     process.env.PAYMENTS_MODEL = 'p_collect';
     try {
-        const funded = async (revisionsAllowed) => {
+        const funded = async () => {
             const proposal = await makeProposal(880);
-            const offer = await call(client, 'POST', '/payments/offers', { proposal: proposal._id, terms: { revisionsAllowed } });
+            const offer = await call(client, 'POST', '/payments/offers', { proposal: proposal._id, terms: {} });
             assert.equal(offer.status, 201);
-            assert.equal(offer.data.terms.revisionsAllowed, revisionsAllowed);
             const cid = offer.data._id;
             assert.equal((await call(freelancer, 'POST', `/payments/contracts/${cid}/accept`, { termsHash: offer.data.terms.hash })).status, 200);
             const m = await ms(cid, 1);
@@ -402,7 +406,7 @@ test('upfront disputes freeze release; an expired untouched review releases once
             assert.equal(submit.status, 200);
             return { cid, mid: m._id, path: `/payments/milestones/${m._id}` };
         };
-        const disputed = await funded(1);
+        const disputed = await funded();
         assert.equal((await call(client, 'POST', disputed.path + '/changes', { note: 'The preview is missing an agreed feature.', submissionNumber: 1 })).status, 200);
         assert.equal((await call(client, 'POST', disputed.path + '/dispute', { reason: 'The freelancer has not fixed the agreed feature.' })).status, 200);
         const frozen = await ms(disputed.cid, 1);
@@ -410,8 +414,7 @@ test('upfront disputes freeze release; an expired untouched review releases once
         assert.equal(frozen.autoReleaseAt, null);
         assert.equal(frozen.submissions[0].finalLinks, undefined);
         assert.equal((await call(client, 'POST', disputed.path + '/approve', { reviewed: true, submissionNumber: 1 })).status, 409);
-        const overdue = await funded(0);
-        assert.equal((await call(client, 'POST', overdue.path + '/changes', { note: 'Request an unagreed revision', submissionNumber: 1 })).data.code, 'revision_limit');
+        const overdue = await funded();
         const cron = '/payments/release-due';
         assert.equal((await call(null, 'GET', cron)).status, 401);
         assert.equal((await call(null, 'GET', cron, undefined, { authorization: 'Bearer wrong' })).status, 401);
