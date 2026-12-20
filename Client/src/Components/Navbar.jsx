@@ -1,7 +1,9 @@
 import React, { useContext, useEffect, useState } from "react";
 import { NavLink, Link, useLocation } from "react-router-dom";
 import styled from "styled-components";
+import { createPortal } from "react-dom";
 import ThemeToggle from "./ThemeToggle";
+import { NotificationBell, Toaster } from "./Notifications";
 import HiveMark from "./HiveMark";
 import { api } from "../Helpers/api";
 import { FiMenu, FiX } from "react-icons/fi";
@@ -166,8 +168,10 @@ const Navbar = ({ change, link, onclick }) => {
             </Link>
           )}
         </div>
+        <NotificationBell signedIn={Boolean(state)} />
         <ThemeToggle className="theme-toggle" />
       </nav>
+      {state && createPortal(<Toaster />, document.body)}
     </Bar>
   );
 };
@@ -332,6 +336,7 @@ const Bar = styled.header`
   }
   .menu-toggle {
     display: none;
+    flex-shrink: 0;
     position: relative;
     margin-left: auto;
     width: 44px;
@@ -409,6 +414,20 @@ const Bar = styled.header`
     .nav-cta {
       justify-content: center;
       height: 50px;
+    }
+  }
+
+  /* phones: the menu, bell and theme buttons sit close together and never squeeze */
+  @media (max-width: 600px) {
+    .inner {
+      gap: 8px;
+      padding: 0 14px;
+    }
+    .menu-toggle {
+      flex-shrink: 0;
+    }
+    .theme-toggle {
+      margin-left: 0;
     }
   }
 

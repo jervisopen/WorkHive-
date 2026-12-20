@@ -30,6 +30,7 @@ app.use(require('./router/auth'));
 app.use(require('./router/market'));
 app.use(require('./router/people'));
 app.use(require('./router/messages'));
+app.use(require('./router/notifications')); // the bell, and browser push
 app.use(require('./router/account'));
 app.use(require('./router/payments'));
 app.use(require('./router/admin'));      // disputes: only accounts in ADMIN_EMAILS   // milestone payments: off unless PAYMENTS_MODE is set

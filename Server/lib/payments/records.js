@@ -57,6 +57,12 @@ const postJournal = async ({ journalId, source, legs, mode, provider, providerRe
     return true;
 };
 
-const audit = (entry, session) => AuditLog.create([{ ...entry, at: new Date() }], { session: session || undefined });
+// Every audited action also tells the other person (lib/notify.js). That runs outside the
+// transaction and never throws, so a notification can't block or undo the action.
+const audit = async (entry, session) => {
+    const out = await AuditLog.create([{ ...entry, at: new Date() }], { session: session || undefined });
+    await require('../notify').fromAudit({ ...entry, _id: out && out[0] && out[0]._id });
+    return out;
+};
 
 module.exports = { callProvider, postJournal, audit };
