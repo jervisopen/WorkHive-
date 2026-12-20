@@ -97,6 +97,16 @@ const Login = () => {
         setErrors({});
     };
 
+    // "Forgot password": { step: 'email' | 'code', email } while it's open.
+    const [reset, setReset] = useState(null);
+    const [resetForm, setResetForm] = useState({ code: '', password: '', cpassword: '' });
+    const openReset = () => {
+        setReset({ step: 'email', email: login.email.trim() });
+        setResetForm({ code: '', password: '', cpassword: '' });
+        setErrors({});
+        setSentNote('');
+    };
+
     const [login, setLogin] = useState({ email: '', password: '' });
     const [user, setUser] = useState({ firstName: '', lastName: '', email: '', phone: '', password: '', cpassword: '' });
 
@@ -233,6 +243,54 @@ const Login = () => {
         }
     };
 
+    //* Forgot password, step 1: email a code
+    const sendResetCode = async (e) => {
+        if (e) e.preventDefault();
+        const email = reset.email.trim();
+        if (!EMAIL_RE.test(email)) return setErrors({ resetEmail: 'Enter the email you signed up with.' });
+        setErrors({});
+        setSentNote('');
+        setBusy(true);
+        try {
+            const { ok, data } = await postJSON('/forgot-password', { email });
+            if (!ok) {
+                if (data.wait) setWait(data.wait);
+                return setErrors(reset.step === 'code' ? { code: data.error } : { resetEmail: data.error || "We couldn't send a code. Try again." });
+            }
+            setWait(45);
+            if (reset.step === 'code') setSentNote(`We sent a new code to ${email}.`);
+            setReset({ step: 'code', email });
+        } catch (err) {
+            setErrors({ resetEmail: "We couldn't reach the server. Check your connection and try again." });
+        } finally {
+            setBusy(false);
+        }
+    };
+    //* Forgot password, step 2: the code and a new password
+    const onReset = (e) => setResetForm({ ...resetForm, [e.target.name]: e.target.value });
+    const saveNewPassword = async (e) => {
+        e.preventDefault();
+        const er = {};
+        const digits = resetForm.code.replace(/\D/g, '');
+        if (digits.length !== 6) er.code = 'Enter all 6 digits from the email.';
+        if (!passwordOk(resetForm.password)) er.newPassword = 'Your new password needs everything in the list below.';
+        else if (resetForm.cpassword !== resetForm.password) er.cnewPassword = "The two passwords don't match.";
+        setErrors(er);
+        if (Object.keys(er).length) return;
+        setBusy(true);
+        try {
+            const { ok, data } = await postJSON('/reset-password', { email: reset.email, code: digits, password: resetForm.password });
+            if (!ok) return setErrors(data.field === 'password' ? { newPassword: data.error } : { code: data.error || "That didn't work. Try again." });
+            const role = isSide(data.role) ? data.role : side;
+            dispatch({ type: 'USER', payload: role });
+            goOn(role);
+        } catch (err) {
+            setErrors({ code: "We couldn't reach the server. Check your connection and try again." });
+        } finally {
+            setBusy(false);
+        }
+    };
+
     const field = (id, label, props, err, hint) => (
         <div className="fl-field" data-invalid={!!err}>
             <label htmlFor={id}>{label}</label>
@@ -252,8 +310,88 @@ const Login = () => {
         </Link>
     );
 
+    const resetCard = reset && (
+        <div className="card">
+            {reset.step === 'email' ? (
+                <m.form key="reset-email" {...swap} onSubmit={sendResetCode} noValidate className="form confirm-step">
+                    <div>
+                        <h2>Reset your password</h2>
+                        <p className="confirm-lede">Enter the email you signed up with. We'll send it a 6-digit code to choose a new password.</p>
+                    </div>
+                    {field('reset-email', 'Email', { type: 'email', value: reset.email, onChange: (e) => setReset({ ...reset, email: e.target.value }), autoComplete: 'email', autoFocus: true }, errors.resetEmail)}
+                    <ActionButton type="submit" className="fl-btn fl-btn-ink full" busy={busy} busyLabel="Sending the code">
+                        Send the code
+                    </ActionButton>
+                    <p className="switch confirm-links">
+                        <button type="button" className="fl-link as-link" onClick={() => { setReset(null); setErrors({}); }}>
+                            Back to log in
+                        </button>
+                    </p>
+                </m.form>
+            ) : (
+                <m.form key="reset-code" {...swap} onSubmit={saveNewPassword} noValidate className="form confirm-step">
+                    <div>
+                        <h2>Choose a new password</h2>
+                        <p className="confirm-lede">
+                            If <b>{reset.email}</b> has a WorkHive account, we've sent it a 6-digit code. It works for 10 minutes; check your spam folder if it isn't there.
+                        </p>
+                    </div>
+                    <div className="fl-field" data-invalid={!!errors.code}>
+                        <label htmlFor="reset-code">Code from the email</label>
+                        <input
+                            id="reset-code"
+                            className="code-input"
+                            inputMode="numeric"
+                            autoComplete="one-time-code"
+                            maxLength={6}
+                            placeholder="000000"
+                            name="code"
+                            value={resetForm.code}
+                            onChange={(e) => setResetForm({ ...resetForm, code: e.target.value.replace(/\D/g, '').slice(0, 6) })}
+                            aria-invalid={!!errors.code}
+                            aria-describedby={errors.code ? 'reset-code-err' : sentNote ? 'reset-code-note' : undefined}
+                            autoFocus
+                        />
+                        {errors.code && <span className="fl-error" id="reset-code-err" role="alert">{errors.code}</span>}
+                        {!errors.code && sentNote && <span className="hint" id="reset-code-note" role="status">{sentNote}</span>}
+                    </div>
+                    <div className="fl-field" data-invalid={!!errors.newPassword}>
+                        <label htmlFor="reset-pass">New password</label>
+                        <PasswordInput id="reset-pass" name="password" value={resetForm.password} onChange={onReset} autoComplete="new-password" maxLength={64} aria-invalid={!!errors.newPassword} aria-describedby={`reset-pass-rules${errors.newPassword ? ' reset-pass-err' : ''}`} />
+                        {errors.newPassword && <span className="fl-error" id="reset-pass-err" role="alert">{errors.newPassword}</span>}
+                        <ul className="pw-rules" id="reset-pass-rules" aria-label="Your password needs">
+                            {PASSWORD_RULES.map((r) => {
+                                const met = resetForm.password !== '' && r.test(resetForm.password);
+                                return (
+                                    <li key={r.id} data-met={met}>
+                                        <span className="tick" aria-hidden="true">{met ? <FiCheck /> : null}</span>
+                                        {r.label}
+                                        <span className="sr-only">{met ? ' (done)' : ' (not yet)'}</span>
+                                    </li>
+                                );
+                            })}
+                        </ul>
+                    </div>
+                    {field('reset-cpass', 'Confirm new password', { type: 'password', name: 'cpassword', value: resetForm.cpassword, onChange: onReset, autoComplete: 'new-password' }, errors.cnewPassword)}
+                    <ActionButton type="submit" className="fl-btn fl-btn-ink full" busy={busy} busyLabel="Saving your new password">
+                        Save new password and log in
+                    </ActionButton>
+                    <p className="hint">This logs you out everywhere else you're signed in.</p>
+                    <p className="switch confirm-links">
+                        <button type="button" className="fl-link as-link" onClick={() => sendResetCode()} disabled={wait > 0 || busy}>
+                            {wait > 0 ? `Send a new code in ${wait}s` : 'Send a new code'}
+                        </button>
+                        <button type="button" className="fl-link as-link" onClick={() => { setReset({ step: 'email', email: reset.email }); setErrors({}); setSentNote(''); }}>
+                            Use a different email
+                        </button>
+                    </p>
+                </m.form>
+            )}
+        </div>
+    );
+
     // The forms of the open half, on a white card.
-    const forms = confirm ? (
+    const forms = resetCard || (confirm ? (
         <div className="card">
             <m.form key="confirm" {...swap} onSubmit={confirmEmail} noValidate className="form confirm-step">
                 <div>
@@ -323,6 +461,9 @@ const Login = () => {
                     <m.form key="login" {...swap} onSubmit={loginUser} noValidate className="form">
                         {field('log-email', 'Email', { type: 'email', name: 'email', value: login.email, onChange: onLogin, autoComplete: 'email' }, errors.email)}
                         {field('log-pass', 'Password', { type: 'password', name: 'password', value: login.password, onChange: onLogin, autoComplete: 'current-password' }, errors.password)}
+                        <p className="forgot">
+                            <button type="button" className="fl-link as-link" onClick={openReset}>Forgot your password?</button>
+                        </p>
                         <ActionButton type="submit" className="fl-btn fl-btn-ink full" busy={busy} busyLabel="Logging in">
                             Log in as a {S && S.name.toLowerCase()}
                         </ActionButton>
@@ -362,7 +503,7 @@ const Login = () => {
                 )}
             </AnimatePresence>
         </div>
-    );
+    ));
 
     const half = (k) => {
         const H = SIDES[k];
@@ -800,6 +941,11 @@ const Split = styled.div`
         margin: 0;
         font: 800 1.6rem/1.1 var(--fl-display);
         letter-spacing: 0;
+    }
+    .forgot {
+        margin: -6px 0 0;
+        text-align: right;
+        font-size: 0.9rem;
     }
     .confirm-lede {
         margin: 10px 0 0;

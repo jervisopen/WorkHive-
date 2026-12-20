@@ -50,6 +50,13 @@ const userSchema = new mongoose.Schema({
         tries: Number,
         sentAt: Date,
     },
+    // "Forgot password": the same kind of code, kept separately from the sign-up one.
+    reset: {
+        codeHash: String,
+        expiresAt: Date,
+        tries: Number,
+        sentAt: Date,
+    },
     special: {
         type: String,
     },
@@ -142,7 +149,9 @@ userSchema.methods.generateAuthToken = async function () {
     try {
         // Sessions last 30 days (the cookie lasts as long). Only the 10 newest sessions are kept,
         // so old devices drop off and the list never grows without limit.
-        let token = jwt.sign({ _id: this._id }, process.env.SECRET_KEY, { expiresIn: '30d' })
+        // A random id in each token keeps two sessions made in the same second apart, so ending
+        // one (log out, password reset) never ends up keeping the other.
+        let token = jwt.sign({ _id: this._id, sid: require('crypto').randomBytes(9).toString('base64url') }, process.env.SECRET_KEY, { expiresIn: '30d' })
         this.tokens = this.tokens.concat({ token: token }).slice(-10);
         await this.save();
         return token;

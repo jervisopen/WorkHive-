@@ -231,6 +231,66 @@ router.post('/resend-code', async (req, res) => {
     }
 });
 
+// ---- Forgot password
+// Step 1: email a reset code. The answer is the same whether or not the account exists, so this
+// can't be used to find out who has a WorkHive account.
+const RESET_SENT = "If there's a WorkHive account for this email, we've sent it a 6-digit code.";
+router.post('/forgot-password', async (req, res) => {
+    const email = String((req.body && req.body.email) || '').trim().toLowerCase();
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return res.status(422).json({ error: "Enter the email address you signed up with." });
+    if (notReady(res)) return;
+    try {
+        const user = await User.findOne({ email });
+        if (!user || user.deleted) return res.json({ sent: true, message: RESET_SENT });
+        // asked moments ago: no new email, and the same answer as for any other address
+        if (verifyCode.waitLeft(user, 'reset')) return res.json({ sent: true, message: RESET_SENT });
+        let devCode;
+        try { devCode = await verifyCode.issue(user, 'reset'); } catch (mailErr) {
+            console.log('forgot-password: sending the code failed', mailErr && mailErr.message);
+            return res.status(502).json({ error: "We couldn't send the email right now. Please try again in a few minutes." });
+        }
+        return res.json({ sent: true, message: RESET_SENT, ...(devCode ? { devCode } : {}) });
+    } catch (err) {
+        console.log('forgot-password error', err);
+        if (dbDown(err)) return res.status(503).json({ error: "We can't reach our database right now. Please try again in a few minutes." });
+        return res.status(500).json({ error: "We couldn't send a code right now. Please try again." });
+    }
+});
+
+// Step 2: the code and a new password. Every device signed in to the account is signed out,
+// and this one is signed in with the new password.
+router.post('/reset-password', async (req, res) => {
+    const email = String((req.body && req.body.email) || '').trim().toLowerCase();
+    const code = String((req.body && req.body.code) || '').replace(/\s/g, '');
+    const password = String((req.body && req.body.password) || '');
+    if (!email || !/^\d{6}$/.test(code)) return res.status(422).json({ error: "Enter the 6-digit code from the email.", field: 'code' });
+    const weak = passwordRules.message(password);
+    if (weak) return res.status(422).json({ error: weak, field: 'password' });
+    if (notReady(res)) return;
+    try {
+        // One answer for every wrong, expired or used-up code, and for an email with no account,
+        // so the answer never says whether an account exists. Tries are still counted (5 per code).
+        const BAD_CODE = "That code isn't right or has expired. Check the latest email, or send a new code.";
+        const user = await User.findOne({ email });
+        if (!user || user.deleted) return res.status(400).json({ error: BAD_CODE, field: 'code' });
+        if (await verifyCode.check(user, code, 'reset')) return res.status(400).json({ error: BAD_CODE, field: 'code' });
+        if (await bcrypt.compare(password, user.password)) return res.status(422).json({ error: "That's your current password. Choose a new one, or go back and log in with it.", field: 'password' });
+        user.password = password;
+        user.cpassword = password;       // hashed with the password when saved
+        user.reset = undefined;
+        user.tokens = [];                // sign out everywhere
+        user.loginFails = 0;
+        user.lockedUntil = undefined;
+        if (user.emailVerified === false) { user.emailVerified = true; user.verify = undefined; }   // the code proved the email
+        await signIn(res, user);         // saves the user with the new password and one new session
+        return res.json({ message: 'Password changed', role: user.role || null });
+    } catch (err) {
+        console.log('reset-password error', err);
+        if (dbDown(err)) return res.status(503).json({ error: "We can't reach our database right now. Please try again in a few minutes." });
+        return res.status(500).json({ error: "We couldn't change your password right now. Please try again." });
+    }
+});
+
 //* Profile Page
 router.get('/profile', authenticate, (req, res) => {
     res.send(req.rootUser.toPublic());

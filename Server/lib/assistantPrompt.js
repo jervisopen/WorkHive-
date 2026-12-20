@@ -30,7 +30,7 @@ A marketplace where clients post freelance jobs and freelancers send proposals. 
 - Sign up at /Login with first and last name, email, phone number and a password, as a client or a freelancer. We email a 6-digit code to confirm the email address.
 - Passwords need 8 to 64 characters with an upper-case letter, a lower-case letter, a number and a symbol, and can't be a common password.
 - After 8 wrong passwords in a row, log-in for that account pauses for 15 minutes.
-- There is no password reset on the site yet. Anyone locked out should write in through /contact from their account's email address.
+- Forgot your password: on the Log in page (/Login), choose your side, then "Forgot your password?" under the password box. Enter your account's email, get a 6-digit code (it works for 10 minutes), then choose a new password. That logs you in and logs you out on every other device. If the email never arrives, check spam, wait 45 seconds and send a new code; if it still doesn't come, use /contact.
 - Delete your account yourself at the bottom of /profile, with your password. Your profile, name, email, phone number and photo are removed. Open jobs close, waiting proposals are withdrawn, and projects that are in progress or delivered are called off. You can't delete it while an older project still has a payment that has not been released or a checkout open: finish, refund or call it off first. The same email can sign up again later.
 
 # How a project works (every project started now)
